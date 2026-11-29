@@ -6,10 +6,10 @@ Board-independent logic is in `hdl/src/system_cam`, the board top with clocks, p
 master and its boot sequencer from [bluei2c](https://github.com/timksf/bluei2c), the Xilinx primitives from
 [bluetech](https://github.com/timksf/bluetech).
 
-```text
-OV5640 (J4) -> DphyRx7 -> CSI-2 receiver -> frame gate -> BlueJPEG -> UDP packetizer -> RGMII
-  ^ MCLK 23.8 MHz, RESETB, SCCB (boot sequence from hdl/rom/ov5640.hex)
-```
+![Camera system](../assets/cam-system.drawio.svg)
+
+The encoder, frame gate, UDP endpoint, receiver and, through the SCCB sequencer, the sensor are configured at run time
+over JTAG. The [bus map](#bus-map-and-registers) lists the registers. The MDIO controller at `0x1000` is not drawn.
 
 ## Data path
 
@@ -45,8 +45,24 @@ Tried on the board and not used, both need 1.5 times the lane rate of YUV422.
 | `mkPA200T_CAM_JPEG_Top` | `SYSTEM=cam` | 640 | 125 MHz system clock | 25 MHz | 62.5 Mpixel/s |
 | `mkPA200T_CAM_JPEG_Top1080` | `SYSTEM=cam TOP_MODULE=mkPA200T_CAM_JPEG_Top1080` | 1920 | 200 MHz behind a clock crossing | 25 MHz | 100 Mpixel/s |
 
-1080p30 needs the 200 MHz encoder. The sensor sends its 1080 active of 1120 lines at about 64 Mpixel/s and does not
-wait, which is above the 62.5 Mpixel/s limit at 125 MHz.
+At 1080p30 the 125 MHz encoder has enough cycles per frame but not per line. With HTS 2500 and VTS 1120 the sensor
+sends a line every 30.00 µs and puts the rest of the frame time into the blanking. The encoder needs 30.72 µs per line
+(3,840 cycles) and falls 26 lines behind by the last strip, more than the tiler and the receiver FIFO hold. It takes a
+clock of at least 128 MHz, buffering for the missing lines, or a sensor timing with longer lines and less blanking.
+
+Sensor timings measured on 2026-11-30 with a trial image, the VGA top with a 1920 pixel wide encoder at 125 MHz. MCLK
+and the encoder clock come from one PLL, so the rates do not drift against each other.
+
+| VTS | HTS | Frame rate | Result |
+| ---: | ---: | ---: | --- |
+| 1120 | 2500 | 29.76 fps | every frame bad, the receiver FIFO drops 66 entries per frame |
+| 1092 | 2564 | 29.76 fps | 1091 lines per frame and CRC errors from the sensor |
+| 1093, 1094 | 2561, 2559 | 29.78 fps | no errors counted, but the sensor's colors are wrong |
+| 1096 | 2560 | 29.70 fps | correct color bars, no errors in 4 s |
+| 1100 | 2566 | 29.52 fps | all 1,772 frames received in 60 s, every color bar frame decoded identically, input never stalled |
+
+The color errors show in no counter, so check the color bars after a timing change. The camera image was too dark to
+judge exposure and color with these timings.
 
 The board top builds the encoder and hands it to `mkCamJpegSystem`, which takes any `BlueJPEG_ifc`. The VGA top
 keeps the tiler line buffers at 640 pixels, which shortens the build and leaves more timing margin. The system
