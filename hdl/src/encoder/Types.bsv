@@ -19,6 +19,20 @@ typedef struct {
     UInt#(8) cr;
 } YCbCr_t deriving(Bits, Eq, FShow);
 
+//4:2:2 pixel, c is Cb on even and Cr on odd columns, packs to { c, y } so Y is the first byte on a stream
+typedef struct {
+    UInt#(8) c;
+    UInt#(8) y;
+} YC_t deriving(Bits, Eq, FShow);
+
+//chroma sampling of an encoder build, the 4:2:2 line buffers hold 16 instead of 24 bits per pixel
+typedef enum {
+    SAMPLING_444,       //YCbCr_t pixels, 4:4:4
+    SAMPLING_422_IN,    //YC_t pixels already in 4:2:2, 4:2:2
+    SAMPLING_422,       //YCbCr_t pixels, chroma pairs averaged, 4:2:2
+    SAMPLING_RUNTIME    //YCbCr_t pixels, CTRL.S422 picks 4:4:4 or averaged 4:2:2 per frame, 24-bit line buffers
+} Sampling_t deriving(Bits, Eq, FShow);
+
 typedef enum { Luma, Chroma } PixType_t deriving(Bits, Eq, FShow);
 
 //data unit used in encoding process, in JPEG this is parameterized as 8x8

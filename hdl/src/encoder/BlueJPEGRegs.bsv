@@ -42,6 +42,7 @@ interface BlueJPEGCfg_ifc;
     method Action finish();
     method Action invalid_cfg();
     method Action table_sts(Bool ready, Bool cg_active);
+    method Action sampling_sts(Sampling_t sampling);
     method Action clear_cg_trig();
     method Action perf_rst();
 
@@ -54,6 +55,7 @@ interface BlueJPEGCfg_ifc;
     interface PerfCounter_ifc               perf_boot;
 
     interface ReadOnly#(Bool)               start;
+    interface ReadOnly#(Bool)               s422;
     interface ReadOnly#(Bit#(16))           img_width;
     interface ReadOnly#(Bit#(16))           img_height;
     interface ReadOnly#(Bool)               codegen_trig;
@@ -65,6 +67,8 @@ endinterface
 module [BlueCSRCtx_t#(32, 32)] blue_jpeg_csrs(BlueJPEGCfg_ifc);
 
     ReadOnly#(Bool)    rg_start;
+    Reg#(Bool)         rg_s422;
+    Reg#(Sampling_t)   rg_sampling;
     ReadOnly#(Bit#(1)) rg_done;
 
     PulseWire pw_frame_done <- mkPulseWire;
@@ -127,11 +131,13 @@ module [BlueCSRCtx_t#(32, 32)] blue_jpeg_csrs(BlueJPEGCfg_ifc);
         'h04, False, 0, pw_clear_start ? tagged Valid False : tagged Invalid,
         "START", "Module Start", "Writing 1 requests processing. Hardware clears the request when it is accepted or rejected."
     );
+    rg_s422 <- csr_reg_rw('h04, False, 1, "S422", "4:2:2", "Frames started while set are encoded in 4:2:2 with averaged chroma pairs. Only builds with STS.SMP = 3 use it.");
 
 
     csr_reg_def('h08, "STS", "Status Register.");
-    rg_ready    <- csr_reg_ro( 'h08, False,   0, "RDY",   "Module Ready",    "Set once the default tables are loaded and their Huffman codes generated after reset. Low while a codegen runs.");
-    rg_cg_busy  <- csr_reg_ro( 'h08, False,   1, "CGB",   "Codegen Busy",    "Indicates whether huffman table codegen is running.");
+    rg_ready    <- csr_reg_ro( 'h08, False,        0, "RDY", "Module Ready", "Set once the default tables are loaded and their Huffman codes generated after reset. Low while a codegen runs.");
+    rg_cg_busy  <- csr_reg_ro( 'h08, False,        1, "CGB", "Codegen Busy", "Indicates whether huffman table codegen is running.");
+    rg_sampling <- csr_reg_ro( 'h08, SAMPLING_444, 8, "SMP", "Sampling",     "Chroma sampling of the build, 0 4:4:4, 1 4:2:2 input, 2 4:2:2 from averaged chroma pairs, 3 CTRL.S422 selects per frame.");
     rg_done     <- csr_reg_ho(
         'h08, 'b0, 4, w_done_update,
         "DONE", "Module Done", "Set on frame completion and cleared when a new frame is accepted."
@@ -204,6 +210,7 @@ module [BlueCSRCtx_t#(32, 32)] blue_jpeg_csrs(BlueJPEGCfg_ifc);
     method perf_rst         = pw_perf_rst.send;
 
     method table_sts(r, c)  = action rg_ready <= r; rg_cg_busy <= c; endaction;
+    method sampling_sts(s)  = action rg_sampling <= s; endaction;
     method invalid_cfg      = pw_inv_cfg.send;
     method clear_start      = pw_clear_start.send;
     method clear_done       = action w_done_update <= tagged Valid 0; endaction;
@@ -211,6 +218,7 @@ module [BlueCSRCtx_t#(32, 32)] blue_jpeg_csrs(BlueJPEGCfg_ifc);
     method clear_cg_trig    = pw_clear_cg_trig.send;
 
     interface start         = rg_start;
+    interface s422          = reg_to_read_only(rg_s422);
     interface img_width     = reg_to_read_only(rg_imw);
     interface img_height    = reg_to_read_only(rg_imh);
     interface codegen_trig  = rg_cg_trigger;

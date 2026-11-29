@@ -16,9 +16,7 @@ import BlueCSRExport :: *;
 
 import Types :: *;
 import PrintUtil :: *;
-import ImageTilingEngine :: *;
-import ChannelSplitter :: *;
-import DUDispatcher :: *;
+import DUSource :: *;
 import DUProc :: *;
 import RLE :: *;
 import HuffEncoder :: *;
@@ -60,6 +58,7 @@ typedef struct {
     Bool                       en_tiler;
     Bool                       double_buffer_tiler;
     Bool                       en_chroma;
+    Sampling_t                 sampling;       //chroma sampling, other than 4:4:4 needs en_tiler and en_chroma
     Bool                       shallow_dct;
 } BlueJPEGCfg_t#(
     numeric type max_img_width,
@@ -69,6 +68,14 @@ typedef struct {
 );
 
 typedef enum { S_IDLE, S_CONFIGURE, S_START, S_RUNNING, S_FLUSH, S_DONE } FrameState_t deriving(Bits, Eq, FShow);
+
+//data unit in the MCU: position, last of the MCU, luma, component (0 Y, 1 Cb, 2 Cr)
+typedef struct {
+    UInt#(3) phase;
+    Bool     mcu_end;
+    Bool     luma;
+    Bit#(2)  comp;
+} DUInfo_t deriving(Bits, Eq, FShow);
 
 module [Module] mkBlueJPEG#(BlueJPEGCfg_t#(
         max_imw,
@@ -115,6 +122,7 @@ module [Module] mkBlueJPEG#(BlueJPEGCfg_t#(
     staticAssert(valueOf(quant_scale) > 0,      "BlueJPEG quantization scale must be greater than zero");
     staticAssert(valueOf(quant_scale) <= 32,    "BlueJPEG quantization scale must not exceed 32 bits");
     staticAssert(valueOf(pixel_bits) == 8,      "BlueJPEG pixel width must be 8 bits");
+    staticAssert(cfg.sampling == SAMPLING_444 || (cfg.en_tiler && cfg.en_chroma), "BlueJPEG 4:2:2 needs the tiler and chroma");
 
     function print_s = print_mod_pre_color_t_s;
 
@@ -157,16 +165,11 @@ module [Module] mkBlueJPEG#(BlueJPEGCfg_t#(
     AXI4_Stream_Rd#(24, 0) i_axis_rd <- mkAXI4_Stream_Rd(1);
     AXI4_Stream_Wr#(8, 0)  i_axis_wr <- mkAXI4_Stream_Wr(1);
 
-    ImageTilingEngine_ifc#(YCbCr_t, 8, 8) i_img_tiler = ?;
-    if(cfg.en_tiler) begin
-        i_img_tiler <- mkImageTilingEngine(cfg._prx_miw, cfg.double_buffer_tiler);
-    end
-    ChannelSplitter_ifc i_ch_splt <- mkChannelSplitter();
-    DUDispatcher_ifc    i_du_disp = ?;
-    if(cfg.en_chroma) begin
-        i_du_disp <- mkDUDispatcher;
-    end
-
+    DUSource_ifc    i_source    <- case(cfg.sampling)
+                                       SAMPLING_444:     mkDUSource444(cfg._prx_miw, cfg.en_tiler, cfg.double_buffer_tiler, cfg.en_chroma);
+                                       SAMPLING_RUNTIME: mkDUSourceRuntime(cfg._prx_miw, cfg.double_buffer_tiler);
+                                       default:          mkDUSource422(cfg._prx_miw, cfg.double_buffer_tiler, cfg.sampling == SAMPLING_422);
+                                   endcase;
     FIFO#(UInt#(8)) f_du_pixels <- mkFIFO;
 
     DUProc_ifc#(pixel_bits)    i_du_proc <- mkDUProc_Opt(du_proc_cfg);
@@ -186,23 +189,7 @@ module [Module] mkBlueJPEG#(BlueJPEGCfg_t#(
 
     //data path wiring
 
-    if(cfg.en_tiler) begin
-        mkConnection(i_img_tiler.block_out, i_ch_splt.pix);     //tiler blocks -> channel splitter
-    end
-    if(cfg.en_chroma) begin
-        mkConnection(i_ch_splt.y,     i_du_disp.y);
-        mkConnection(i_ch_splt.cb,    i_du_disp.cb);
-        mkConnection(i_ch_splt.cr,    i_du_disp.cr);
-        mkConnection(i_du_disp.pix,   toPut(f_du_pixels));
-    end else begin
-        mkConnection(i_ch_splt.y, toPut(f_du_pixels));
-        rule r_discard_cb;
-            let p <- i_ch_splt.cb.get();
-        endrule
-        rule r_discard_cr;
-            let p <- i_ch_splt.cr.get();
-        endrule
-    end
+    mkConnection(i_source.sample, toPut(f_du_pixels));
 
     //DU processing pipeline (Server chain)
     //pixel dispatch is handled by r_disp_to_duproc below, which also tracks DU boundaries
@@ -242,33 +229,25 @@ module [Module] mkBlueJPEG#(BlueJPEGCfg_t#(
 
     rule r_update_status;
         i_csrs.internal.table_sts(i_tables.ready(), i_tables.codegen_busy());
+        i_csrs.internal.sampling_sts(cfg.sampling);
     endrule
 
-    //AXIS input -> tiler
+    //AXIS input -> DU source
 
-    if(cfg.en_tiler) begin
-        rule r_axis_to_tiler (rg_state == S_RUNNING);
-            i_csrs.internal.perf_pixels.tick(); //count ingested pixels
-            pw_pixel_in.send;
-            let pkg <- i_axis_rd.pkg.get();
-            YCbCr_t pix = unpack(pkg.data);
-            i_img_tiler.line_in.put(pix);
-        endrule
-    end else begin
-        rule r_axis_to_chsplt;
-            i_csrs.internal.perf_pixels.tick();
-            pw_pixel_in.send;
-            let pkg <- i_axis_rd.pkg.get();
-            YCbCr_t pix = unpack(pkg.data);
-            i_ch_splt.pix.put(pix);
-        endrule
-    end
+    //without the tiler, pixels arrive in block order and pass outside a frame too
+    rule r_axis_to_source (rg_state == S_RUNNING || !cfg.en_tiler);
+        i_csrs.internal.perf_pixels.tick(); //count ingested pixels
+        pw_pixel_in.send;
+        let pkg <- i_axis_rd.pkg.get();
+        i_source.pixel.put(pkg.data);
+    endrule
 
     //scan data bridge: stuffer -> framewriter
 
+    //the stuffer only holds bytes inside a frame and the framewriter queues them, so the bridge needs no state guard
     //scan_done can rise while the stuffer still holds output bytes, so the bridge drains them before the end marker
     (* descending_urgency = "r_scan_bridge, r_scan_end" *)
-    rule r_scan_bridge (rg_state == S_RUNNING || rg_state == S_FLUSH);
+    rule r_scan_bridge;
         let b <- i_stuffer.data.response.get();
         i_fwriter.scan_data.put(tagged Valid b);
     endrule
@@ -294,44 +273,55 @@ module [Module] mkBlueJPEG#(BlueJPEGCfg_t#(
         i_csrs.internal.perf_byteso.tick();
     endrule
 
-    //DU mode / last tracking
+    //sampling of the current frame, a constant unless the build selects it per frame with CTRL.S422
+    Reg#(Bool) rg_frame_422 <- mkReg(False);
 
-    Reg#(UInt#(3)) rg_mcu_phase <- mkReg(0);
+    function Bool sampling_422(Bool runtime_422);
+        return case(cfg.sampling)
+            SAMPLING_444:     False;
+            SAMPLING_RUNTIME: runtime_422;
+            default:          True;
+        endcase;
+    endfunction
+
+    //DU at an MCU phase, DUs per MCU: grayscale Y, 4:4:4 Y Cb Cr, 4:2:2 Y Y Cb Cr
+    function DUInfo_t du_info(UInt#(3) phase, Bool runtime_422);
+        Bool     f422     = sampling_422(runtime_422);
+        UInt#(3) mcu_dus  = !cfg.en_chroma ? 1 : (f422 ? 4 : 3);
+        UInt#(3) luma_dus = f422 ? 2 : 1;
+        Bool     luma     = phase < luma_dus;
+        return DUInfo_t {
+            phase:   phase,
+            mcu_end: phase == mcu_dus - 1,
+            luma:    luma,
+            comp:    luma ? 0 : truncate(pack(phase - (luma_dus - 1)))
+        };
+    endfunction
+
+    //the current DU with its attributes decoded when the previous DU ends, so the per-sample path reads flip-flops
+    Reg#(DUInfo_t) rg_du        <- mkReg(du_info(0, False));
     Reg#(Bit#(6))  rg_du_pix    <- mkReg(0); //pixel index within current DU (0-63)
 
-    //transfer pixels from the configured DU source to DUProc
-    //in grayscale mode, f_du_pixels carries luma directly
-    //in color mode, it carries the interleaved dispatcher output
+    //transfer samples from the DU source to DUProc, in the interleaved MCU order of the sampling
     rule r_disp_to_duproc (rg_state == S_RUNNING);
         let p = f_du_pixels.first;
         f_du_pixels.deq;
         i_du_proc.data.request.put(p);
 
-        let n_du = cfg.en_chroma ? 3 : fromInteger(1);
-        Bool end_of_mcu = !cfg.en_chroma || (rg_mcu_phase == n_du - 1);
+        Bool end_of_mcu = rg_du.mcu_end;
         Bool is_last    = (end_of_mcu && rg_mcu_x == rg_mcu_x_last && rg_mcu_y == rg_mcu_y_last);
 
         if(rg_du_pix == 0) begin
-            PixType_t pt      = Luma;
-            Bit#(2)   comp_id = 0;
-
-            if(cfg.en_chroma) begin
-                pt = (rg_mcu_phase == 0) ? Luma : Chroma;
-                comp_id = truncate(pack(rg_mcu_phase));
-            end
+            PixType_t pt = rg_du.luma ? Luma : Chroma;
 
             i_du_proc.du_mode.put(pt);
-            i_rle.du_comp.put(comp_id);
+            i_rle.du_comp.put(rg_du.comp);
             i_huff.du_meta.put(HuffDUMeta_t { mode: pt, is_last: is_last });
         end
 
         if(rg_du_pix == 63) begin
             rg_du_pix <= 0;
-
-            if(end_of_mcu)
-                rg_mcu_phase <= 0;
-            else
-                rg_mcu_phase <= rg_mcu_phase + 1;
+            rg_du     <= du_info(end_of_mcu ? 0 : rg_du.phase + 1, rg_frame_422);
 
             if(end_of_mcu) begin
                 if(rg_mcu_x == rg_mcu_x_last) begin
@@ -362,29 +352,32 @@ module [Module] mkBlueJPEG#(BlueJPEGCfg_t#(
         let width  = i_csrs.internal.img_width();
         let height = i_csrs.internal.img_height();
 
+        //the MCU is 16 pixels wide in 4:2:2 and 8 otherwise, 8 lines high
+        Bool     next_422   = sampling_422(i_csrs.internal.s422);
+        Bit#(16) mcu_w_mask = next_422 ? 15 : 7;
+
         if(width == 0 || height == 0 || width > fromInteger(valueOf(max_imw)))
             cfg_valid = False;
-        if(width[2:0] != 0 || height[2:0] != 0)
+        if((width & mcu_w_mask) != 0 || height[2:0] != 0)
             cfg_valid = False;
 
-        //safe division
-        Bit#(16) blk_cols = (width  + 7) >> 3;
-        Bit#(16) blk_rows = (height + 7) >> 3;
+        Bit#(16) mcu_cols = next_422 ? width >> 4 : width >> 3;
+        Bit#(16) mcu_rows = height >> 3;
 
         rg_state        <= cfg_valid ? S_CONFIGURE : S_IDLE;
-        rg_mcu_x_last   <= blk_cols - 1;
-        rg_mcu_y_last   <= blk_rows - 1;
+        rg_mcu_x_last   <= mcu_cols - 1;
+        rg_mcu_y_last   <= mcu_rows - 1;
         rg_mcu_x        <= 0;
         rg_mcu_y        <= 0;
-        rg_mcu_phase    <= 0;
+        rg_du           <= du_info(0, i_csrs.internal.s422);
         rg_du_pix       <= 0;
+        rg_frame_422    <= next_422;
 
         if(cfg_valid) begin
             i_csrs.internal.clear_done();
-            if(cfg.en_tiler)
-                i_img_tiler.set_img_width(truncate(width));
+            i_source.configure(truncate(width), next_422);
 
-            i_fwriter.configure(width, height);
+            i_fwriter.configure(width, height, next_422);
         end else begin
             i_csrs.internal.invalid_cfg();
         end
@@ -403,8 +396,7 @@ module [Module] mkBlueJPEG#(BlueJPEGCfg_t#(
 
     //keep guarded start handshakes out of the rewind distribution path
     rule r_begin (rg_state == S_START);
-        if(cfg.en_tiler)
-            i_img_tiler.start();
+        i_source.start();
         i_fwriter.start();
         rg_state <= S_RUNNING;
     endrule
@@ -426,8 +418,7 @@ module [Module] mkBlueJPEG#(BlueJPEGCfg_t#(
     //done handling
 
     rule r_done (rg_state == S_DONE && i_fwriter.done());
-        if(cfg.en_tiler)
-            i_img_tiler.stop();
+        i_source.stop();
         i_csrs.internal.finish();
         rg_state <= S_IDLE;
     endrule

@@ -72,6 +72,7 @@ module [Module] mkBlueJPEGConsecutiveTest#(Bool en_chroma, Bool double_buffer_ti
             en_tiler            : True,
             double_buffer_tiler : double_buffer_tiler,
             en_chroma           : en_chroma,
+            sampling            : SAMPLING_444,
             shallow_dct         : False
         };
     BlueJPEG_ifc dut <- mkBlueJPEG(jpeg_cfg);
