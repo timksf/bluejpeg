@@ -14,7 +14,7 @@ OV5640 (J4) -> DphyRx7 -> CSI-2 receiver -> YUV444 unpack -> frame gate -> BlueJ
 ## Data path
 
 - The sensor sends YUV444 over two lanes at 222 Mb/s each (`0x4300 = 0x20` with the ISP YUV path `0x501f = 0x00`,
-  `0x3035 = 0x12`), three bytes Y, Cb, Cr per pixel in long packets of data type 0x24, so the FPGA does no colour
+  `0x3035 = 0x12`), three bytes Y, Cb, Cr per pixel in long packets of data type 0x24, so the FPGA does no color
   conversion
 - The receiver delivers two bytes per beat on AXI4-Stream, `tuser` on the first beat of a frame and `tlast` at the
   end of every line. The unpacker turns three beats into two pixels and drops bytes left over at a frame start or
@@ -121,7 +121,7 @@ From the OpenOCD console (or `-c` arguments):
 
 ```tcl
 cam_stream 1        ;# encode every frame the encoder can take
-cam_pattern 0       ;# camera image instead of the colour bars
+cam_pattern 0       ;# camera image instead of the color bars
 cam_report          ;# counters, frame rate, receiver statistics
 cam_stream 0
 ```
@@ -136,8 +136,8 @@ PA200T, Vivado 2025.2, VGA bitstream (`mkPA200T_CAM_JPEG_Top`), 2026-11-29. Setu
 
 | Mode | Frame rate | Encoded | Skipped | Bad | JPEG per frame |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| 640 × 480 YUV444, 222 Mb/s, colour bars | 29.78 fps | 297 in 10 s | 0 | 0 | 16.7 KB |
+| 640 × 480 YUV444, 222 Mb/s, color bars | 29.78 fps | 297 in 10 s | 0 | 0 | 16.7 KB |
 
 In 13 s the host received 387 complete frames and no incomplete ones. The receiver counted no CRC, ECC or frame
-check errors with `RX_EXPECT` at 480 lines of 1920 bytes. The colour bars decode to the same RGB values as the
+check errors with `RX_EXPECT` at 480 lines of 1920 bytes. The color bars decode to the same RGB values as the
 earlier YUV422 path. The 1080p bitstream builds in bsc but was not run on the board after the switch to YUV444.

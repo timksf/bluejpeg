@@ -1,7 +1,7 @@
 # BlueJPEG
 
 Baseline JPEG encoder in Bluespec SystemVerilog. Compile-time parameters set the maximum image width,
-arithmetic precision, colour mode and input buffering. The core takes YCbCr pixels over AXI4-Stream,
+arithmetic precision, color mode and input buffering. The core takes YCbCr pixels over AXI4-Stream,
 is configured over AXI4-Lite and emits a complete JFIF file.
 
 - Baseline sequential DCT with Huffman coding
@@ -38,7 +38,7 @@ Compile-time parameters are the fields and numeric types of `BlueJPEGCfg_t` in
 | `dct_scale` | Fixed-point width inside the DCT | 12, 14, 16 |
 | `quant_scale` | Fixed-point width of the quantizer arithmetic and the scaled tables | 12, 14, 16 |
 | `pixel_width` | Input sample width | 8 |
-| `en_chroma` | Builds the colour path, grayscale-only when disabled | `True`, `False` |
+| `en_chroma` | Builds the color path, grayscale-only when disabled | `True`, `False` |
 | `en_tiler` | Builds the tiler, without it the input must arrive in 8 × 8 block order | `True`, `False` |
 | `double_buffer_tiler` | Doubles the line buffer to accept a strip while the last one drains | `True`, `False` |
 | `shallow_dct` | Two register stages per DCT pass instead of seven, for a DCT clock well below the main clock | `True`, `False` |
@@ -245,4 +245,4 @@ dep/                 submodules such as BSVTools, blueethernet, bluecsr, bluefab
 
 ## License
 
-MIT, see [`LICENSE`](LICENSE). Submodules under `dep/` carry their own licences.
+MIT, see [`LICENSE`](LICENSE). Submodules under `dep/` carry their own licenses.

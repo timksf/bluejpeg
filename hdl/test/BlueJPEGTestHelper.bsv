@@ -25,7 +25,7 @@ function Action bjpeg_expect(Bool cond, String msg);
     endaction
 endfunction
 
-//poll STATUS.ready until set (default table initialisation complete)
+//poll STATUS.ready until set (default table initialization complete)
 function Stmt bjpeg_wait_tables_ready(
     BlueCSRTbAccessor_ifc#(32) cfg_acc,
     Reg#(Bit#(32)) rg_rsp);

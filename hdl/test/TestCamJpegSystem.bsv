@@ -26,7 +26,7 @@ typedef 192 CamTestHeight;
 String cam_input_image = `ASSETS_DIR + "/sample_192x192.bmp";
 
 /*
- * Camera JPEG system with a modelled YUV444 camera and UDP sink. The camera sends the test image in YCbCr as Y, Cb,
+ * Camera JPEG system with a modeled YUV444 camera and UDP sink. The camera sends the test image in YCbCr as Y, Cb,
  * Cr bytes in two-byte beats, the reference is the C++ encoder on the same pixels. Checks: frames while disabled
  * are not encoded, back-to-back frames are encoded or skipped and every encoded frame matches the reference, a
  * frame with a short line is completed and counted as bad, SINGLE.
