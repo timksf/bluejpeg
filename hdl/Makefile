@@ -2,6 +2,7 @@
 #   make sim                                    Bluesim test, RUN_TEST selects test/<RUN_TEST>.bsv (default TestBlueJPEG)
 #   make sim RUN_TEST=TestJpegSystem            pattern ROM -> encoder -> UART, checked against the C++ reference
 #   make rom                                    regenerate rom/pattern_192x192.mem from assets/sample_192x192.bmp
+#   make csr_docs                               regenerate docs/registers.md from the encoder register map
 #   make bitstream                              PA200T bitstream via BSVTools vivado_tcl (src/fpga/pa200t/script/synth.tcl)
 #   make bitstream SYNTH=ooc TOP_MODULE=mkBlueJPEGTop_1920_12   out-of-context synthesis of a core variant (src/synth)
 
@@ -100,10 +101,14 @@ $(BUILDDIR)/%.mem: $(ROM_DIR)/%.mem
 
 $(BUILDDIR)/$(OUTFILE): $(CPP_FILES) $(addprefix $(BUILDDIR)/,$(notdir $(ROM_FILES)))
 
-.PHONY: bitstream rom
+.PHONY: bitstream rom csr_docs
 bitstream:
 	$(MAKE) --no-print-directory SIM_TYPE=VERILOG vivado_tcl
 
 rom:
 	$(MAKE) --no-print-directory sim RUN_TEST=TestGenPatternRom
 	cp build/TestGenPatternRom/pattern_192x192.gen $(ROM_DIR)/pattern_192x192.mem
+
+csr_docs:
+	$(MAKE) --no-print-directory sim RUN_TEST=DocRegisters
+	{ printf '# Register map\n\nByte offsets, one table entry per 32-bit word. Generated from `hdl/src/encoder/BlueJPEGRegs.bsv`\nwith `make -C hdl csr_docs`.\n\n'; cat build/DocRegisters/registers.md; } > ../docs/registers.md
