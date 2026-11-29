@@ -139,4 +139,13 @@ import "BDPI" function ActionValue#(UInt#(32)) jpeg_encode_ref(
     UInt#(64) start_addr
 );
 
+//the same encoder on {Y, Cb, Cr} words in SimRAM, one per pixel in raster order
+import "BDPI" function ActionValue#(UInt#(32)) jpeg_encode_ycbcr_ref(
+    UInt#(64) src_ptr,
+    UInt#(32) width,
+    UInt#(32) height,
+    UInt#(64) ram_ptr,
+    UInt#(64) start_addr
+);
+
 endpackage

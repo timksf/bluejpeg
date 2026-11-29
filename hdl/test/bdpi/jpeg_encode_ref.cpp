@@ -119,4 +119,65 @@ extern "C" {
         return static_cast<uint32_t>(bytes_written);
     }
 
+    /*
+        Same encoder on YCbCr 4:4:4 pixels from SimRAM, one {Y, Cb, Cr} word per pixel in raster order,
+        for inputs that do not come from an RGB image (camera tests).
+    */
+    uint32_t jpeg_encode_ycbcr_ref(
+        uint64_t src_ptr,
+        uint32_t width,
+        uint32_t height,
+        uint64_t ram_ptr,
+        uint64_t start_addr
+    ) {
+        SimRAM* src = reinterpret_cast<SimRAM*>(src_ptr);
+        std::vector<ycbcr_t> pixels(size_t(width) * height);
+        for (size_t i = 0; i < pixels.size(); ++i) {
+            uint64_t word = src->read_word(i);
+            pixels[i] = ycbcr_t { uint8_t(word >> 16), uint8_t(word >> 8), uint8_t(word) };
+        }
+
+        uint8_t luma_q[64], chroma_q[64];
+        std::copy(std::begin(jpegencode::std_luma_quant),   std::end(jpegencode::std_luma_quant), luma_q);
+        std::copy(std::begin(jpegencode::std_chroma_quant), std::end(jpegencode::std_chroma_quant), chroma_q);
+
+        auto dct_fn     = fixedpoint_pipeline::make_fixed_dct_optimized<DCT_SCALE, DPW>();
+        auto quant_fn   = fixedpoint_pipeline::make_fixed_quantize<Q_SCALE, DPW>();
+        auto reorder_fn = fixedpoint_pipeline::make_zigzag<DPW>();
+
+        std::string tmp_name = "jpeg_encode_ycbcr_ref_output";
+
+        jpegencode::jpeg_params_t params {
+            .width                          = width,
+            .height                         = height,
+            .quality                        = 50,
+            .output_filename                = tmp_name,
+            .subsampling_mode               = subsampling_t::YCBCR_444,
+            .use_predefined_huffman_tables  = true,
+            .huffman_tables                 = nullptr,
+            .interleaved                    = true
+        };
+
+        auto bytes_written = jpegencode::encode_jpeg(
+            pixels, params,
+            std::span<uint8_t, 64>{ luma_q },
+            std::span<uint8_t, 64>{ chroma_q },
+            dct_fn, quant_fn, reorder_fn
+        );
+
+        std::ifstream jpeg_in(tmp_name + ".jpg", std::ios::binary);
+        if (!jpeg_in) {
+            std::cerr << "[jpeg_encode_ycbcr_ref] Failed to read back " << tmp_name << ".jpg" << std::endl;
+            return 0;
+        }
+
+        SimRAM* ram = reinterpret_cast<SimRAM*>(ram_ptr);
+        uint64_t addr = start_addr;
+        char byte;
+        while (jpeg_in.get(byte)) {
+            ram->write_word(addr++, static_cast<uint8_t>(byte));
+        }
+        return static_cast<uint32_t>(bytes_written);
+    }
+
 }
