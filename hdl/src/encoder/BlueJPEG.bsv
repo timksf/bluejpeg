@@ -42,11 +42,12 @@ interface BlueJPEG_ifc;
     (* always_ready, result="irq" *)
     method Bool irq;
 
-    //a frame is in progress, from the accepted start request until done
+    //a frame is in progress, from start_frame or the accepted CTRL.START until done
     (* always_ready, result="busy" *)
     method Bool busy;
 
-    //request a frame, same effect as writing CTRL.START
+    //request a frame, same effect as writing CTRL.START. Ready while idle, the request is held until the tables
+    //are ready, so busy rises in the next cycle
     method Action start_frame();
 endinterface
 
@@ -215,7 +216,9 @@ module [Module] mkBlueJPEG#(BlueJPEGCfg_t#(
     Reg#(FrameState_t) rg_state       <- mkReg(S_IDLE);
     Reg#(Bool)         rg_booted      <- mkReg(False); //tables were ready once since reset
     PulseWire          pw_pixel_in    <- mkPulseWire;  //a pixel entered the pipeline this cycle
+    Reg#(Bool)         rg_start_req   <- mkReg(False); //start_frame accepted, not yet taken by r_start
     PulseWire          pw_start_frame <- mkPulseWire;
+    PulseWire          pw_start_taken <- mkPulseWire;
 
     //DU counting: tracks phase through interleaved MCU scan
     //the last MCU column and row are registered at start, so the position tests are plain compares
@@ -354,9 +357,10 @@ module [Module] mkBlueJPEG#(BlueJPEGCfg_t#(
     //start handling from the CTRL register or the system frame request
 
     //a pending codegen request runs before a start is accepted
-    rule r_start (rg_state == S_IDLE && (i_csrs.internal.start() || pw_start_frame) && !i_csrs.internal.codegen_trig() && i_tables.ready());
+    rule r_start (rg_state == S_IDLE && (i_csrs.internal.start() || rg_start_req) && !i_csrs.internal.codegen_trig() && i_tables.ready());
         //consume each request once, including rejected configurations
         i_csrs.internal.clear_start();
+        pw_start_taken.send;
         let cfg_valid = True;
 
         let width  = i_csrs.internal.img_width();
@@ -419,6 +423,11 @@ module [Module] mkBlueJPEG#(BlueJPEGCfg_t#(
         if(!rg_booted) i_csrs.internal.perf_boot.tick();
     endrule
 
+    (* fire_when_enabled, no_implicit_conditions *)
+    rule r_start_req;
+        rg_start_req <= (rg_start_req && !pw_start_taken) || pw_start_frame;
+    endrule
+
     rule r_boot_done (!rg_booted && i_tables.ready());
         rg_booted <= True;
     endrule
@@ -440,8 +449,11 @@ module [Module] mkBlueJPEG#(BlueJPEGCfg_t#(
     interface s_axi_cfg_wr = i_axi_csrs.s_wr;
 
     method irq             = i_axi_csrs.irqs[0];
-    method busy            = rg_state != S_IDLE;
-    method start_frame     = pw_start_frame.send;
+    method busy            = rg_state != S_IDLE || rg_start_req;
+
+    method Action start_frame if(rg_state == S_IDLE && !rg_start_req);
+        pw_start_frame.send;
+    endmethod
 
 endmodule
 

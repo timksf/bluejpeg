@@ -7,7 +7,7 @@ import BlueXilinx :: *;
 interface PA200T_CAM_PLL_ifc;
     interface Clock clk_125;       //system, receiver control and RGMII GTX clock
     interface Clock clk_125_90;    //RGMII TX clock, shifted by 90 degrees
-    interface Clock clk_cam;       //47.6 MHz, twice the camera MCLK
+    interface Clock clk_mclk;      //23.8 MHz camera MCLK
     interface Clock clk_dct;       //25 MHz DCT
     interface Clock clk_enc;       //200 MHz encoder of the split-clock variant
     interface Reset rst_125;
@@ -28,9 +28,9 @@ module mkPA200T_CAM_PLL#(Clock clk_200)(PA200T_CAM_PLL_ifc);
     cfg.p_CLKOUT0_DIVIDE  = 8;
     cfg.p_CLKOUT1_DIVIDE  = 8;
     cfg.p_CLKOUT1_PHASE   = 90.0;
-    cfg.p_CLKOUT2_DIVIDE  = 21;
     cfg.p_CLKOUT3_DIVIDE  = 40;
     cfg.p_CLKOUT4_DIVIDE  = 5;
+    cfg.p_CLKOUT5_DIVIDE  = 42;
     cfg.p_COMPENSATION    = "INTERNAL";
     cfg.p_IS_RST_INVERTED = 1;
 
@@ -40,9 +40,9 @@ module mkPA200T_CAM_PLL#(Clock clk_200)(PA200T_CAM_PLL_ifc);
     ReadOnly#(Bit#(1)) i_feedback_value <- clock_value(i_pll.clkfbout);
     Clock              clk_gtx          <- bufg_clock(i_pll.clkout0);
     Clock              clk_gtx90        <- bufg_clock(i_pll.clkout1);
-    Clock              clk_mclk2        <- bufg_clock(i_pll.clkout2);
     Clock              clk_slow         <- bufg_clock(i_pll.clkout3);
     Clock              clk_fast         <- bufg_clock(i_pll.clkout4);
+    Clock              clk_cam          <- bufg_clock(i_pll.clkout5);
 
     ResetWire_ifc i_lock     <- reset_wire(i_pll.locked, clocked_by clk_200, reset_by noReset);
     Reset         rst_source <- mkResetEither(rst_board, i_lock.rst, clocked_by clk_200);
@@ -63,7 +63,7 @@ module mkPA200T_CAM_PLL#(Clock clk_200)(PA200T_CAM_PLL_ifc);
 
     interface clk_125    = clk_gtx;
     interface clk_125_90 = clk_gtx90;
-    interface clk_cam    = clk_mclk2;
+    interface clk_mclk   = clk_cam;
     interface clk_dct    = clk_slow;
     interface clk_enc    = clk_fast;
     interface rst_125    = rst_gtx;

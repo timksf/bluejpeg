@@ -13,6 +13,7 @@ import BlueI2C :: *;
 import BlueMipi :: *;
 import BlueXilinx :: *;
 import DphyRx7 :: *;
+import clk_out :: *;
 
 import PA200T_Pads :: *;
 
@@ -38,12 +39,10 @@ interface CamSensorRegs_ifc;
 endinterface
 
 /*
- * Register map of the OV5640 on J4: sensor reset and LP levels, the SCCB master with the OV5640 sequences at 0x80
+ * Register map of the OV5640 on J4: sensor reset, the SCCB master with the OV5640 sequences at 0x80
  * (bluei2c, boot sequence from rom/ov5640.hex after reset) and the CSI-2 receiver at 0x400 (bluemipi).
  */
 module [BlueCSRCtx_t#(32, 32)] cam_sensor_regs#(DphyFrontEnd_ifc#(CamLanes) phy, Bit#(6) lp)(CamSensorRegs_ifc);
-    Reg#(Bit#(6)) rg_lp_meta <- mkReg(0);
-
     csr_regmap_def("PA200T_CAM", "OV5640 MIPI CSI-2 camera on J4");
 
     csr_reg_def('h00, "CAM_ID", "Map identity");
@@ -51,9 +50,6 @@ module [BlueCSRCtx_t#(32, 32)] cam_sensor_regs#(DphyFrontEnd_ifc#(CamLanes) phy,
 
     csr_reg_def('h04, "CAM_CTRL", "Sensor controls");
     let rg_reset_n   <- csr_reg_rw('h04, True,                  0, "RESET_N", "Sensor run", "Zero holds the sensor in reset; MCLK always runs. Out of reset from configuration, so the boot sequence can set it up.");
-
-    csr_reg_def('h10, "CAM_LP_STATE", "LP pin levels");
-    let rg_lp        <- csr_reg_ro('h10, Bit#(6)'(0),           0, "LEVELS",  "Levels",     "Bits clk_p, clk_n, d0_p, d0_n, d1_p, d1_n from bit 0, sampled at 125 MHz.");
 
     //312 cycles per quarter SCL period give 100 kHz at 125 MHz, DELAY ticks of 1 ms
     I2CSeqConfig_t#(16, 8, 9) cfg_seq = I2CSeqConfig_t { rom: tagged Valid "ov5640.hex", writable: True, device: 'h3c, tick_cycles: 125000 };
@@ -69,12 +65,6 @@ module [BlueCSRCtx_t#(32, 32)] cam_sensor_regs#(DphyFrontEnd_ifc#(CamLanes) phy,
         i_rx.data.lp({ lp[1], lp[0] }, cons({ lp[3], lp[2] }, cons({ lp[5], lp[4] }, nil)));
     endrule
 
-    (* fire_when_enabled, no_implicit_conditions *)
-    rule r_lp_levels;
-        rg_lp_meta <= lp;
-        rg_lp      <= rg_lp_meta;
-    endrule
-
     method sensor_reset_n = rg_reset_n;
     method irq            = i_rx.irq;
     interface i2c         = i_i2c;
@@ -84,12 +74,12 @@ endmodule
 interface PA200T_CAM_Sensor_ifc;
     interface PA200T_MIPI_ifc                            mipi;
     interface Axi4LiteSlaveFab_ifc#(32, 32)              csr;
-    interface AXI4_Stream_Wr_Fab#(TMul#(CamLanes, 8), 1) axis;     //YUV422 video, one beat of two bytes per pixel
+    interface AXI4_Stream_Wr_Fab#(TMul#(CamLanes, 8), 1) axis;     //YUV444 video, two bytes per beat
     method Bool                                          irq;
 endinterface
 
-//runs on the 125 MHz system clock, clk_cam is twice the MCLK frequency and clk_lp_pad a top-level clock for the LP pads
-module [Module] mkPA200T_CAM_Sensor#(Clock clk_mipi_p, Clock clk_mipi_n, Clock clk_cam, Clock clk_lp_pad)(PA200T_CAM_Sensor_ifc);
+//runs on the 125 MHz system clock, clk_mclk is forwarded to the sensor and clk_lp_pad is a top-level clock for the LP pads
+module [Module] mkPA200T_CAM_Sensor#(Clock clk_mipi_p, Clock clk_mipi_n, Clock clk_mclk, Clock clk_lp_pad)(PA200T_CAM_Sensor_ifc);
     DphyRx7_ifc#(CamLanes) i_phy <- mkDphyRx7(clk_mipi_p, clk_mipi_n);
     PadIn_ifc#(6)          i_lp  <- pad_in(clk_lp_pad);
 
@@ -102,9 +92,9 @@ module [Module] mkPA200T_CAM_Sensor#(Clock clk_mipi_p, Clock clk_mipi_n, Clock c
     IOBUF_ifc          i_sda     <- iobuf(defaultValue);
     ReadOnly#(Bit#(1)) i_reset_n <- pad_out(pack(regs.sensor_reset_n));
 
-    //MCLK: a toggle in clk_cam, 23.8 MHz
-    Reg#(Bit#(1))      rg_mclk   <- mkReg(0, clocked_by clk_cam, reset_by noReset);
-    ReadOnly#(Bit#(1)) i_mclk    <- pad_out(rg_mclk, clocked_by clk_cam, reset_by noReset);
+    //MCLK forwarded through an ODDR
+    ReadOnly#(Bit#(1)) i_mclk_q  <- clk_out(clk_mclk, clocked_by clk_mclk, reset_by noReset);
+    ReadOnly#(Bit#(1)) i_mclk    <- pad_out(i_mclk_q, clocked_by clk_mclk, reset_by noReset);
 
     //open drain: a line is pulled low while its out is 0
     (* fire_when_enabled, no_implicit_conditions *)
@@ -114,11 +104,6 @@ module [Module] mkPA200T_CAM_Sensor#(Clock clk_mipi_p, Clock clk_mipi_n, Clock c
         i_sda.o(0);
         i_sda.oe(~regs.i2c.sda_out);
         regs.i2c.lines(i_scl.i, i_sda.i);
-    endrule
-
-    (* fire_when_enabled, no_implicit_conditions *)
-    rule r_mclk;
-        rg_mclk <= ~rg_mclk;
     endrule
 
     interface PA200T_MIPI_ifc mipi;

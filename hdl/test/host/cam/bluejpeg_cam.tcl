@@ -16,8 +16,8 @@ proc cam_bus_wr {address value} {
 
 #system registers (CamJpegRegs.bsv)
 proc cam_sys_reg {name} {
-    set offsets {MIV 0x00 CTRL 0x04 STS 0x08 FRMSZ 0x0c FRIN 0x10 FRENC 0x14 FRSKIP 0x18 FRBAD 0x1c FRSENT 0x20
-                 PERIOD 0x24 INSTL 0x28 OUTB 0x2c PKTS 0x30 ENCCYC 0x34 LINES 0x38}
+    set offsets {MIV 0x00 CTRL 0x04 STS 0x08 FRMSZ 0x0c FRENC 0x10 FRSKIP 0x14 FRBAD 0x18 FRSENT 0x1c PERIOD 0x20
+                 INSTL 0x24 PKTS 0x28}
     return [dict get $offsets $name]
 }
 proc cam_sys_rd {name} { return [cam_bus_rd [cam_sys_reg $name]] }
@@ -82,7 +82,7 @@ proc cam_bringup {} {
     cam_wr 0x04 1
     sleep 30
     cam_seq boot
-    #receiver LP settle time for 111 Mb/s
+    #receiver LP settle time for 222 Mb/s
     rx_wr 0x0c 12
     echo "sensor [cam_id] booted"
 }
@@ -98,11 +98,11 @@ proc cam_check_ids {} {
     echo "camera system, JPEG and sensor map IDs verified"
 }
 
-#encoder and gate frame size, YUV422 long packets only, encoder interrupt on frame done
+#encoder and gate frame size, YUV444 long packets only (data type 0x24), encoder interrupt on frame done
 proc cam_jpeg_setup {{width 640} {height 480}} {
     if {$width <= 0 || $width > 1920 || ($width & 7) || ($height & 7)} { error "width and height must be multiples of eight, width up to 1920" }
     cam_check_ids
-    cam_sys_wr CTRL [expr {[cam_sys_rd CTRL] & 0xc}]
+    cam_sys_wr CTRL 0
     set deadline [expr {[clock milliseconds] + 10000}]
     while {[cam_sys_rd STS] & 0x7} {
         if {[clock milliseconds] >= $deadline} { error "frame still running" }
@@ -118,26 +118,28 @@ proc cam_jpeg_setup {{width 640} {height 480}} {
     cam_jpeg_wr 0x18 3
     cam_jpeg_wr 0x1c 1
     cam_sys_wr FRMSZ [expr {($height << 16) | $width}]
-    rx_wr 0x20 [expr {0xf | (0x1e << 8) | (0x3f << 16)}]
+    #the receiver also checks every frame against the gate's size, three bytes per pixel
+    rx_wr 0x20 [expr {0xf | (0x24 << 8) | (0x3f << 16)}]
+    rx_wr 0x24 [expr {(($width * 3) << 16) | $height}]
 }
 
-#ORDER: 0 YUYV (OV5640 0x4300 = 0x30), 1 UYVY, 2 YVYU, 3 VYUY
-proc cam_stream {enable {order 0}} { cam_sys_wr CTRL [expr {($order << 2) | ($enable ? 1 : 0)}] }
-proc cam_single {{order 0}} { cam_sys_wr CTRL [expr {($order << 2) | 2}] }
+proc cam_stream {enable} { cam_sys_wr CTRL [expr {$enable ? 1 : 0}] }
+proc cam_single {} { cam_sys_wr CTRL 2 }
 
+#encoder cycle counts are in its own clock, cam_enc_hz is 200000000 on the 1080p bitstream
 proc cam_report {} {
-    global cam_hz
-    foreach name {STS FRMSZ FRIN FRENC FRSKIP FRBAD FRSENT PERIOD INSTL OUTB PKTS ENCCYC} {
+    global cam_hz cam_enc_hz
+    set enc_hz [expr {[info exists cam_enc_hz] ? $cam_enc_hz : $cam_hz}]
+    foreach name {STS FRMSZ FRENC FRSKIP FRBAD FRSENT PERIOD INSTL PKTS} {
         set v($name) [cam_sys_rd $name]
         echo [format "%-8s %u" $name $v($name)]
     }
-    set lines [cam_sys_rd LINES]
-    echo [format "camera frame %u lines, last line %u pixels" [expr {$lines & 0xffff}] [expr {$lines >> 16}]]
     if {$v(PERIOD)} {
         echo [format "frame period %.3f ms, %.2f fps" [expr {1000.0 * $v(PERIOD) / $cam_hz}] [expr {double($cam_hz) / $v(PERIOD)}]]
     }
-    echo [format "encoding %.3f ms" [expr {1000.0 * $v(ENCCYC) / $cam_hz}]]
-    foreach {offset name} {0x18 BYTE_CLK_KHZ 0x50 FRAMES 0x6c CRC_ERRORS 0x64 ECC_ERRORS 0x4c OVERFLOWS 0x7c AXIS_DROPS 0x78 FRAME_ERRORS 0x90 AXIS_FRAME_LINES} {
+    #the encoder counts from the current frame's start
+    echo [format "JPEG %u bytes, %.3f ms since the frame start" [cam_jpeg_rd 0x38] [expr {1000.0 * [cam_jpeg_rd 0x44] / $enc_hz}]]
+    foreach {offset name} {0x18 BYTE_CLK_KHZ 0x88 AXIS_FRAMES 0x90 AXIS_FRAME_LINES 0x6c CRC_ERRORS 0x64 ECC_ERRORS 0x4c OVERFLOWS 0x7c AXIS_DROPS 0x78 FRAME_ERRORS} {
         echo [format "RX %-16s %u" $name [rx_rd $offset]]
     }
 }

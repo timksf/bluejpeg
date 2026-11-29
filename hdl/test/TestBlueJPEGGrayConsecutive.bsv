@@ -139,8 +139,6 @@ module [Module] mkBlueJPEGConsecutiveTest#(Bool en_chroma, Bool double_buffer_ti
                 id: 0,
                 last: is_last
             });
-            //a request during a running frame must not queue another frame
-            if(rg_pixel_idx == 16) dut.start_frame();
             rg_pixel_idx <= rg_pixel_idx + 1;
         endaction
     endseq;

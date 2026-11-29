@@ -10,15 +10,13 @@ import AXI4_Stream :: *;
 
 import BlueJPEG :: *;
 
-typedef enum { ENCODER_IDLE, ENCODER_WAIT_IDLE, ENCODER_REQUEST, ENCODER_WAIT_END } EncoderRequestState_t deriving(Bits, Eq, FShow);
-
 /*
  * Presents the encoder interface in the system clock domain. Stream sidebands
  * travel with their data. AXI-Lite writes are paired before crossing, with
  * responses returned only after the encoder transaction completes.
  *
- * One start request may be outstanding. The encoder domain retries the pulse
- * until busy is observed, then returns a completion token after busy falls.
+ * One start request may be outstanding. The encoder domain passes it to the
+ * encoder once it is idle and returns a completion token after busy falls.
  * System busy stays asserted throughout this handshake. Both domains must reset
  * from a common reset source so queued data and commands share one reset epoch.
  */
@@ -66,7 +64,7 @@ module mkBlueJPEGClockCrossing#(Clock clk_enc, Reset rst_enc, BlueJPEG_ifc encod
     SyncFIFOIfc#(Bool)          f_done     <- mkSyncFIFOToCC(2, clk_enc, rst_enc);
     SyncBitIfc#(Bit#(1))        i_busy     <- mkSyncBit(clk_enc, rst_enc, clk_sys);
     SyncBitIfc#(Bit#(1))        i_irq      <- mkSyncBit(clk_enc, rst_enc, clk_sys);
-    Reg#(EncoderRequestState_t) rg_request <- mkReg(ENCODER_IDLE, clocked_by clk_enc, reset_by rst_enc);
+    Reg#(Bool)                  rg_running <- mkReg(False, clocked_by clk_enc, reset_by rst_enc);
     Reg#(Bool)                  rg_pending <- mkReg(False);
     PulseWire                   pw_start   <- mkPulseWire;
     PulseWire                   pw_done    <- mkPulseWire;
@@ -76,27 +74,16 @@ module mkBlueJPEGClockCrossing#(Clock clk_enc, Reset rst_enc, BlueJPEG_ifc encod
         i_irq.send(pack(encoder.irq));
     endrule
 
-    rule r_take_start (rg_request == ENCODER_IDLE);
+    //busy rises in the cycle after start_frame and falls when the frame is done
+    rule r_take_start (!rg_running);
         f_start.deq;
-        rg_request <= ENCODER_WAIT_IDLE;
-    endrule
-
-    rule r_begin_request (rg_request == ENCODER_WAIT_IDLE && !encoder.busy);
         encoder.start_frame;
-        rg_request <= ENCODER_REQUEST;
+        rg_running <= True;
     endrule
 
-    rule r_request_start (rg_request == ENCODER_REQUEST && !encoder.busy);
-        encoder.start_frame;
-    endrule
-
-    rule r_observe_start (rg_request == ENCODER_REQUEST && encoder.busy);
-        rg_request <= ENCODER_WAIT_END;
-    endrule
-
-    rule r_complete (rg_request == ENCODER_WAIT_END && !encoder.busy);
+    rule r_complete (rg_running && !encoder.busy);
         f_done.enq(True);
-        rg_request <= ENCODER_IDLE;
+        rg_running <= False;
     endrule
 
     rule r_retire (rg_pending);

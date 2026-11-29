@@ -2,14 +2,14 @@
 // one entry { op[25:24], register[23:8], data[7:0] } per line; device 0x3c, DELAY ticks of 1 ms
 // (tick_cycles = clock / 1000). MIPI settings start from the vendor's DVP table (Puzhi PZ5640).
 // Start a sequence with SEQ_START <entry>:
-//     0  boot: 640x480 YUV422 (DT 0x1E) at 30 fps, two MIPI lanes, continuous clock lane, colour bar test pattern
+//     0  boot: 640x480 YUV444 (DT 0x24) at 30 fps, two MIPI lanes at 222 Mb/s, continuous clock lane, colour bar test pattern
 //   257  test pattern on (colour bars)
 //   259  test pattern off (camera image)
 //   261  streaming off (software power down, lanes idle)
 //   263  streaming on
 //   265  5 frames/s: VTS 5904 lines
 //   268  30 frames/s: VTS 984 lines
-// entry 0: boot: 640x480 YUV422 (DT 0x1E) at 30 fps, two MIPI lanes, continuous clock lane, colour bar test pattern
+// entry 0: boot: 640x480 YUV444 (DT 0x24) at 30 fps, two MIPI lanes at 222 Mb/s, continuous clock lane, colour bar test pattern
 100001e   // wait 30 ms after reset release, MCLK running
 0310311
 0300882
@@ -66,7 +66,7 @@
 040051a
 0300000
 03004ff
-0430030
+0430020   // format: YUV444 from the ISP YUV path, Y Cb Cr on the wire (CSI-2 data type 0x24)
 0501f00
 0440e00
 05000a7
@@ -217,7 +217,7 @@
 0530b04
 0530c06
 0502500
-0303514
+0303512   // MIPI divider 2: 222 Mb/s per lane, YUV444 VGA at 30 fps fills half of the two lanes
 0303638
 03c0708
 0382046

@@ -91,7 +91,6 @@ module [Module] mkJpegUdpSystemEncoder#(Bool calibrated, BlueJPEG_ifc i_enc)(Jpe
     mkConnection(i_loader.pixels, i_store.load);
 
     Reg#(Bool)     rg_frame          <- mkReg(False);
-    Reg#(Bool)     rg_encoder_seen   <- mkReg(False);
     Reg#(Bool)     rg_in_started     <- mkReg(False);
     Reg#(Bool)     rg_in_done        <- mkReg(False);
     Reg#(Bool)     rg_out_started    <- mkReg(False);
@@ -118,11 +117,6 @@ module [Module] mkJpegUdpSystemEncoder#(Bool calibrated, BlueJPEG_ifc i_enc)(Jpe
         regs.clear_start;
         regs.perf_rst;
         pw_start.send;
-    endrule
-
-    //retry during table initialization, the request is a pulse and never queues in the encoder
-    rule r_wait_encoder (rg_frame && !rg_encoder_seen && !i_enc.busy);
-        i_enc.start_frame;
     endrule
 
     rule r_verify (calibrated && idle && valid_frame && regs.verify && !regs.memory_pending);
@@ -178,7 +172,6 @@ module [Module] mkJpegUdpSystemEncoder#(Bool calibrated, BlueJPEG_ifc i_enc)(Jpe
 
         rg_cycle          <= rg_cycle + 1;
         rg_frame          <= frame && !i_packetizer.frame_done;
-        rg_encoder_seen   <= !pw_start && (rg_encoder_seen || i_enc.busy);
         rg_in_started     <= in_started || in_hs;
         rg_in_done        <= in_done || in_last;
         rg_out_started    <= out_started || out_hs;

@@ -12,6 +12,7 @@ import EthernetTypes :: *;
 import UdpRgmiiCsr :: *;
 
 import BDPI :: *;
+import BlueJPEG :: *;
 import BlueJPEGRegs :: *;
 import BlueJPEGTestHelper :: *;
 import CamJpegRegs :: *;
@@ -25,16 +26,18 @@ typedef 192 CamTestHeight;
 String cam_input_image = `ASSETS_DIR + "/sample_192x192.bmp";
 
 /*
- * Camera JPEG system with a modelled YUV422 camera and UDP sink. The camera frame is the test image subsampled
- * to 4:2:2, the reference is the C++ encoder on the same frame with the chroma of each pair repeated. Checks:
- * frames while disabled are not encoded, back-to-back frames are encoded or skipped and every encoded frame
- * matches the reference, a frame with a short line is completed and counted as bad, the UYVY byte order.
+ * Camera JPEG system with a modelled YUV444 camera and UDP sink. The camera sends the test image in YCbCr as Y, Cb,
+ * Cr bytes in two-byte beats, the reference is the C++ encoder on the same pixels. Checks: frames while disabled
+ * are not encoded, back-to-back frames are encoded or skipped and every encoded frame matches the reference, a
+ * frame with a short line is completed and counted as bad, SINGLE.
  */
 module [Module] mkTestCamJpegSystem(TestHandler_ifc);
-    Clock             clk    <- exposeCurrentClock;
-    Reset             rst    <- exposeCurrentReset;
-    CamJpegSystem_ifc i_dut  <- mkCamJpegSystem(clk, rst);
-    TestHandler_ifc   i_test <- mkCamJpegSystemTest(i_dut);
+    Clock                          clk       <- exposeCurrentClock;
+    Reset                          rst       <- exposeCurrentReset;
+    BlueJPEGCfg_t#(640, 12, 12, 8) cfg       = cam_encoder_cfg(clk, rst);
+    BlueJPEG_ifc                   i_encoder <- mkBlueJPEG(cfg);
+    CamJpegSystem_ifc              i_dut     <- mkCamJpegSystem(i_encoder);
+    TestHandler_ifc                i_test    <- mkCamJpegSystemTest(i_dut);
     return i_test;
 endmodule
 
@@ -70,15 +73,12 @@ module [Module] mkCamJpegSystemTest#(CamJpegSystem_ifc i_dut)(TestHandler_ifc);
     Integer height = valueOf(CamTestHeight);
     UInt#(32) npix = fromInteger(width * height);
 
-    //test data: source RGB, camera beats as YUYV {second byte, first byte}, 4:4:4 reference input and JPEG
+    //test data: source RGB as { R, G, B }, the camera pixels as { Y, Cb, Cr } and the JPEG reference
     Reg#(UInt#(64)) rg_rgb       <- mkReg(0);
-    Reg#(UInt#(64)) rg_beats     <- mkReg(0);
     Reg#(UInt#(64)) rg_ycc       <- mkReg(0);
     Reg#(UInt#(64)) rg_reference <- mkReg(0);
     Reg#(UInt#(32)) rg_ref_len   <- mkReg(0);
     Reg#(UInt#(32)) rg_i         <- mkReg(0);
-    Reg#(Bit#(32))  rg_p0        <- mkReg(0);
-    Reg#(Bit#(32))  rg_p1        <- mkReg(0);
     Reg#(Bit#(32))  rg_rsp       <- mkReg(0);
     Reg#(UInt#(32)) rg_watchdog  <- mkReg(0);
 
@@ -88,7 +88,6 @@ module [Module] mkCamJpegSystemTest#(CamJpegSystem_ifc i_dut)(TestHandler_ifc);
     Reg#(UInt#(32)) rg_src_n     <- mkReg(0);
     Reg#(UInt#(32)) rg_src_count <- mkReg(0);
     Reg#(UInt#(32)) rg_short     <- mkReg('hffffffff);    //line sent two pixels short
-    Reg#(Bool)      rg_uyvy      <- mkReg(False);
 
     //receiver
     Reg#(UInt#(32)) rg_rx_count  <- mkReg(0);
@@ -138,20 +137,30 @@ module [Module] mkCamJpegSystemTest#(CamJpegSystem_ifc i_dut)(TestHandler_ifc);
         endseq;
     endfunction
 
-    //rg_src_count frames with short blanking, the camera does not wait for the system
+    //byte j of a line on the wire: Y, Cb, Cr of pixel j / 3
+    function ActionValue#(Bit#(8)) wire_byte(UInt#(32) y, UInt#(32) j);
+        actionvalue
+            let      word <- read_word_SimRAM(rg_ycc, extend(y * fromInteger(width) + j / 3));
+            Bit#(24) ycc  = truncate(pack(word));
+            return case(j % 3) 0: ycc[23:16]; 1: ycc[15:8]; default: ycc[7:0]; endcase;
+        endactionvalue
+    endfunction
+
+    //rg_src_count frames with short blanking, the camera does not wait for the system, rg_src_x counts beats
+    Integer beats = width * 3 / 2;
     Stmt send_frames = seq
         for(rg_src_n <= 0; rg_src_n < rg_src_count; rg_src_n <= rg_src_n + 1) seq
             for(rg_src_y <= 0; rg_src_y < fromInteger(height); rg_src_y <= rg_src_y + 1) seq
-                for(rg_src_x <= 0; rg_src_x < fromInteger(width) - (rg_src_y == rg_short ? 2 : 0); rg_src_x <= rg_src_x + 1) action
-                    let      word <- read_word_SimRAM(rg_beats, extend(rg_src_y * fromInteger(width) + rg_src_x));
-                    Bit#(16) yuyv = truncate(pack(word));
-                    Bool     last = rg_src_x + 1 == fromInteger(width) - (rg_src_y == rg_short ? 2 : 0);
+                for(rg_src_x <= 0; rg_src_x < fromInteger(beats) - (rg_src_y == rg_short ? 3 : 0); rg_src_x <= rg_src_x + 1) action
+                    let  lo   <- wire_byte(rg_src_y, 2 * rg_src_x);
+                    let  hi   <- wire_byte(rg_src_y, 2 * rg_src_x + 1);
+                    Bool last = rg_src_x + 1 == fromInteger(beats) - (rg_src_y == rg_short ? 3 : 0);
                     i_cam.pkg.put(AXI4_Stream_Pkg {
-                        data: rg_uyvy ? { yuyv[7:0], yuyv[15:8] } : yuyv,
+                        data: { hi, lo },
                         user: pack(rg_src_x == 0 && rg_src_y == 0),
                         keep: '1,
                         dest: 0,
-                        id:   'h1e,
+                        id:   'h24,
                         last: last
                     });
                 endaction
@@ -210,11 +219,9 @@ module [Module] mkCamJpegSystemTest#(CamJpegSystem_ifc i_dut)(TestHandler_ifc);
     Stmt main = seq
         action
             let rgb       <- create_SimRAM(npix, 4);
-            let beats     <- create_SimRAM(npix, 4);
             let ycc       <- create_SimRAM(npix, 4);
             let reference <- create_SimRAM(1000000, 4);
             rg_rgb       <= rgb;
-            rg_beats     <= beats;
             rg_ycc       <= ycc;
             rg_reference <= reference;
         endaction
@@ -223,23 +230,11 @@ module [Module] mkCamJpegSystemTest#(CamJpegSystem_ifc i_dut)(TestHandler_ifc);
             write_to_mem_interleaved_ImageLoader(image, rg_rgb, 0);
         endaction
 
-        //pairs share the chroma of their first pixel: YUYV beats {U, Y0}, {V, Y1}
-        for(rg_i <= 0; rg_i < npix; rg_i <= rg_i + 2) seq
-            action
-                let      rgb  <- read_word_SimRAM(rg_rgb, extend(rg_i));
-                Bit#(32) word = pack(truncate(rgb));
-                rg_p0 <= rgb2ycbcr_ref(unpack(word[23:16]), unpack(word[15:8]), unpack(word[7:0]));
-            endaction
-            action
-                let      rgb  <- read_word_SimRAM(rg_rgb, extend(rg_i + 1));
-                Bit#(32) word = pack(truncate(rgb));
-                rg_p1 <= rgb2ycbcr_ref(unpack(word[23:16]), unpack(word[15:8]), unpack(word[7:0]));
-            endaction
-            write_word_SimRAM(rg_beats, extend(rg_i),     unpack(zeroExtend({ rg_p0[15:8], rg_p0[23:16] })));
-            write_word_SimRAM(rg_beats, extend(rg_i + 1), unpack(zeroExtend({ rg_p0[7:0],  rg_p1[23:16] })));
-            write_word_SimRAM(rg_ycc,   extend(rg_i),     unpack(zeroExtend(rg_p0[23:0])));
-            write_word_SimRAM(rg_ycc,   extend(rg_i + 1), unpack(zeroExtend({ rg_p1[23:16], rg_p0[15:0] })));
-        endseq
+        for(rg_i <= 0; rg_i < npix; rg_i <= rg_i + 1) action
+            let      word <- read_word_SimRAM(rg_rgb, extend(rg_i));
+            Bit#(24) rgb  = truncate(pack(word));
+            write_word_SimRAM(rg_ycc, extend(rg_i), unpack(zeroExtend(rgb2ycbcr_ref(unpack(rgb[23:16]), unpack(rgb[15:8]), unpack(rgb[7:0]))[23:0])));
+        endaction
         action
             let length <- jpeg_encode_ycbcr_ref(rg_ycc, fromInteger(width), fromInteger(height), rg_reference, 0);
             check(length > 0, $format("empty C++ reference"));
@@ -256,8 +251,6 @@ module [Module] mkCamJpegSystemTest#(CamJpegSystem_ifc i_dut)(TestHandler_ifc);
         rg_src_count <= 1;
         i_source.start;
         await(i_source.done);
-        read_reg("FRIN");
-        check(rg_rsp == 1, $format("FRIN while disabled: %0d", rg_rsp));
         read_reg("FRENC");
         check(rg_rsp == 0, $format("FRENC while disabled: %0d", rg_rsp));
 
@@ -278,9 +271,8 @@ module [Module] mkCamJpegSystemTest#(CamJpegSystem_ifc i_dut)(TestHandler_ifc);
         read_reg("STS");
         while(rg_rsp[2:0] != 0) read_reg("STS");
 
-        //UYVY, one frame through SINGLE
-        write_reg("CTRL", 'h06);
-        rg_uyvy      <= True;
+        //SINGLE takes the first of two frames
+        write_reg("CTRL", 'h02);
         rg_src_count <= 2;
         i_source.start;
         await(i_source.done);
@@ -290,8 +282,6 @@ module [Module] mkCamJpegSystemTest#(CamJpegSystem_ifc i_dut)(TestHandler_ifc);
 
         read_reg("FRSENT");
         check(unpack(rg_rsp) == rg_rx_frames, $format("FRSENT %0d, received %0d", rg_rsp, rg_rx_frames));
-        read_reg("FRIN");
-        check(rg_rsp == 8, $format("FRIN %0d", rg_rsp));
         read_reg("FRENC");
         check(unpack(rg_rsp) == rg_rx_frames, $format("FRENC %0d, received %0d", rg_rsp, rg_rx_frames));
         read_reg("FRBAD");
@@ -301,12 +291,9 @@ module [Module] mkCamJpegSystemTest#(CamJpegSystem_ifc i_dut)(TestHandler_ifc);
         check(rg_rsp != 0 && rg_rx_frames + unpack(rg_rsp) == 6, $format("FRSKIP %0d with %0d frames", rg_rsp, rg_rx_frames));
         read_reg("CTRL");
         check(rg_rsp[1] == 0, $format("SINGLE not cleared"));
-        read_reg("LINES");
-        check(rg_rsp == { Bit#(16)'(fromInteger(width)), Bit#(16)'(fromInteger(height)) }, $format("LINES %08x", rg_rsp));
         read_reg("PERIOD"); $display("PERIOD %0d", rg_rsp);
         read_reg("INSTL");  $display("INSTL %0d", rg_rsp);
-        read_reg("OUTB");   $display("OUTB %0d", rg_rsp);
-        read_reg("ENCCYC"); $display("ENCCYC %0d", rg_rsp);
+        read_reg("PKTS");   $display("PKTS %0d", rg_rsp);
         $display("TestCamJpegSystem PASSED (%0d frames, %0d identical)", rg_rx_frames, rg_rx_ok);
     endseq;
 
