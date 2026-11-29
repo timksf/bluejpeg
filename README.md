@@ -25,7 +25,7 @@ JFIF headers. All stages are elastic, so output back-pressure reaches the pixel 
 | `dct_scale` | Fixed-point width inside the DCT | 12, 14, 16 |
 | `quant_scale` | Fixed-point width of the quantizer arithmetic and the scaled tables | 12, 14, 16 |
 | `pixel_width` | Input sample width | 8 |
-| `en_chroma` | Builds the colour path, grayscale-only when disabled | `True`, `False` |
+| `en_chroma` | Builds the color path, grayscale-only when disabled | `True`, `False` |
 | `sampling` | Chroma sampling, see [`docs/chroma-sampling.md`](docs/chroma-sampling.md) | `SAMPLING_444` |
 | `en_tiler` | Builds the tiler, without it the input must arrive in 8 × 8 block order | `True`, `False` |
 | `double_buffer_tiler` | Doubles the line buffer to accept a strip while the last one drains | `True`, `False` |
@@ -97,4 +97,4 @@ encoder sources are in `hdl/src/encoder`, the example systems around it and thei
 
 ## License
 
-MIT, see [`LICENSE`](LICENSE). Submodules under `dep/` carry their own licences.
+MIT, see [`LICENSE`](LICENSE). Submodules under `dep/` carry their own licenses.

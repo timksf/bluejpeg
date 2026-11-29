@@ -101,7 +101,7 @@ make -C hdl bitstream SYSTEM=udp                               # DDR3 variant
 make -C hdl bitstream SYSTEM=udp UDP_MEMORY=bram               # BRAM variant
 ```
 
-`TestJpegUdpSystem` loads a frame over modelled UDP (including a duplicate and a malformed datagram),
+`TestJpegUdpSystem` loads a frame over modeled UDP (including a duplicate and a malformed datagram),
 checks peek, poke and checksums, encodes one single and two repeated frames and compares every byte
 with the C++ reference. The 1080p fixture is a crop of `assets/sample_1920x1280.bmp`.
 

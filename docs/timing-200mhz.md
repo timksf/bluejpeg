@@ -1,6 +1,6 @@
 # Timing closure at 200 MHz
 
-The colour encoder `mkBlueJPEGTop_1920_12` (maximum width 1920, colour, double-buffered tiler,
+The color encoder `mkBlueJPEGTop_1920_12` (maximum width 1920, color, double-buffered tiler,
 12-bit DCT and quantization precision) meets timing out of context at 200 MHz on the Artix-7
 `xc7a200tfbg484-2`. The main clock is constrained to 5 ns and the separate DCT clock to 40 ns, the
 8 to 1 ratio used throughout, so the DCT runs at 25 MHz. No false paths, multicycle paths, clock
@@ -55,7 +55,7 @@ In the final report the frame writer has +0.050 ns slack, the crossing from the 
   `signedMul`. The runtime quantizer now has rigid stages for the table request, operand magnitudes,
   unsigned multiplication, sign restoration and rounding, all advancing on one enable condition and
   checked with `fire_when_enabled` and `no_implicit_conditions`. Signed extreme values keep their
-  previous arithmetic behaviour.
+  previous arithmetic behavior.
 - The Huffman encoder combined absolute value and magnitude encoding in its preparation step and
   table lookup with codeword packing in its emission step. Its rigid pipeline now separates
   preparation, symbol generation, table lookup and packing under one enable condition. RLE registers
@@ -87,5 +87,5 @@ The changes are covered by the existing regressions. All 36 bitstream writer cas
 bypassed input, with and without output stalls, pass. The tiler test covers widths of 8, 128 and 1920
 in both buffer modes, and `TbQuantizePipeline` checks signed extreme values, negative table
 multipliers, input bubbles, output stalls and repeated rewind. The byte-accuracy test matches all
-3,560 reference bytes, the consecutive-frame test passes with colour and double buffering enabled,
+3,560 reference bytes, the consecutive-frame test passes with color and double buffering enabled,
 and the 1920 × 1080 system test passes three consecutive frames including repeat operation.

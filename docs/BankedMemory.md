@@ -85,7 +85,7 @@ the range fits `aw`, `bank_depth` fits the bank address width and `memory_size <
 ## Collisions
 
 The router arbitrates ports, not addresses. Simultaneous accesses to one local address return whatever
-the backend defines for read and read, read and write, or write and write. Deterministic behaviour
+the backend defines for read and read, read and write, or write and write. Deterministic behavior
 must come from the backend adapter or from avoiding the collision.
 
 ## Example
