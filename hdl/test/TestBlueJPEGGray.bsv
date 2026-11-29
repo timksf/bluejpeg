@@ -80,6 +80,7 @@ module [Module] mkTestCase(TestHandler_ifc)
             en_tiler            : True,
             double_buffer_tiler : False,
             en_chroma           : False,
+            sampling            : SAMPLING_444,
             shallow_dct         : False
         };
     BlueJPEG_ifc dut <- mkBlueJPEG(jpeg_cfg);

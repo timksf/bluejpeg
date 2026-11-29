@@ -166,18 +166,39 @@ endmodule
 
 (* default_clock_osc="aclk", default_reset="aresetn" *)
 module [Module] mkBlueJPEGTop_1920_12#(Clock dct_clock)(BlueJPEG_ifc);
-    let ifc <- mkBlueJPEGTop_1920_12_cfg(dct_clock, False);
+    let ifc <- mkBlueJPEGTop_1920_12_cfg(dct_clock, False, SAMPLING_444);
+    return ifc;
+endmodule
+
+//4:2:2 from 4:4:4 pixels with averaged chroma pairs
+(* default_clock_osc="aclk", default_reset="aresetn" *)
+module [Module] mkBlueJPEGTop_1920_12_422#(Clock dct_clock)(BlueJPEG_ifc);
+    let ifc <- mkBlueJPEGTop_1920_12_cfg(dct_clock, False, SAMPLING_422);
+    return ifc;
+endmodule
+
+//4:2:2 input
+(* default_clock_osc="aclk", default_reset="aresetn" *)
+module [Module] mkBlueJPEGTop_1920_12_422_in#(Clock dct_clock)(BlueJPEG_ifc);
+    let ifc <- mkBlueJPEGTop_1920_12_cfg(dct_clock, False, SAMPLING_422_IN);
+    return ifc;
+endmodule
+
+//4:4:4 or 4:2:2 per frame
+(* default_clock_osc="aclk", default_reset="aresetn" *)
+module [Module] mkBlueJPEGTop_1920_12_runtime#(Clock dct_clock)(BlueJPEG_ifc);
+    let ifc <- mkBlueJPEGTop_1920_12_cfg(dct_clock, False, SAMPLING_RUNTIME);
     return ifc;
 endmodule
 
 //two register stages per DCT pass, for a DCT clock of the main clock divided by eight
 (* default_clock_osc="aclk", default_reset="aresetn" *)
 module [Module] mkBlueJPEGTop_1920_12_shallow#(Clock dct_clock)(BlueJPEG_ifc);
-    let ifc <- mkBlueJPEGTop_1920_12_cfg(dct_clock, True);
+    let ifc <- mkBlueJPEGTop_1920_12_cfg(dct_clock, True, SAMPLING_444);
     return ifc;
 endmodule
 
-module [Module] mkBlueJPEGTop_1920_12_cfg#(Clock dct_clock, Bool shallow_dct)(BlueJPEG_ifc);
+module [Module] mkBlueJPEGTop_1920_12_cfg#(Clock dct_clock, Bool shallow_dct, Sampling_t sampling)(BlueJPEG_ifc);
 
     //fast clock and associated reset
     let aclk    <- exposeCurrentClock;
@@ -199,6 +220,7 @@ module [Module] mkBlueJPEGTop_1920_12_cfg#(Clock dct_clock, Bool shallow_dct)(Bl
         en_tiler            : True,
         double_buffer_tiler : True,
         en_chroma           : True,
+        sampling            : sampling,
         shallow_dct         : shallow_dct
     };
     BlueJPEG_ifc ifc();
@@ -231,6 +253,7 @@ module [Module] mkBlueJPEGTop_2560_12_12#(Clock dct_clock)(BlueJPEG_ifc);
         en_tiler            : True,
         double_buffer_tiler : False,
         en_chroma           : True,
+        sampling            : SAMPLING_444,
         shallow_dct         : False
     };
     BlueJPEG_ifc ifc();
@@ -263,6 +286,7 @@ module [Module] mkBlueJPEGGrayTop_1920_12_12#(Clock dct_clock)(BlueJPEG_ifc);
         en_tiler            : True,
         double_buffer_tiler : False,
         en_chroma           : False,
+        sampling            : SAMPLING_444,
         shallow_dct         : False
     };
     BlueJPEG_ifc ifc();
@@ -295,6 +319,7 @@ module [Module] mkBlueJPEGGrayTop_720_12_12#(Clock dct_clock)(BlueJPEG_ifc);
         en_tiler            : True,
         double_buffer_tiler : False,
         en_chroma           : False,
+        sampling            : SAMPLING_444,
         shallow_dct         : False
     };
     BlueJPEG_ifc ifc();

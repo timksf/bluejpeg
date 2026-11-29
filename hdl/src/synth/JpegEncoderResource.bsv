@@ -20,6 +20,7 @@ module [Module] mkJpegEncoderResource(BlueJPEG_ifc);
         en_tiler           : True,
         double_buffer_tiler: True,
         en_chroma          : True,
+        sampling           : SAMPLING_444,
         shallow_dct        : False
     };
     let i_enc <- mkBlueJPEG(cfg);

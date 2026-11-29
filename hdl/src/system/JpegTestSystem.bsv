@@ -74,6 +74,7 @@ module [Module] mkJpegTestSystem#(Clock clk_uart, Reset rst_uart)(JpegTestSystem
         en_tiler:            True,
         double_buffer_tiler: True,
         en_chroma:           True,
+        sampling  :          SAMPLING_444,
         shallow_dct:         False
     };
     BlueJPEG_ifc i_enc <- mkBlueJPEG(cfg_jpeg);

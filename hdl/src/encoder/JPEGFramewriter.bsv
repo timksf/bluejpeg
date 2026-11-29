@@ -46,7 +46,7 @@ function HuffTableType_t dht_htt(Bit#(2) tbl);
 endfunction
 
 interface JPEGFramewriter_ifc;
-    method Action configure(Bit#(16) width, Bit#(16) height);
+    method Action configure(Bit#(16) width, Bit#(16) height, Bool sub422);
     method Action start();
     method Bool done();
 
@@ -69,6 +69,7 @@ module mkJPEGFramewriter#(Bool en_chroma)(JPEGFramewriter_ifc);
     //configuration
     Reg#(Bit#(16)) rg_width  <- mkRegU;
     Reg#(Bit#(16)) rg_height <- mkRegU;
+    Reg#(Bool)     rg_422    <- mkReg(False);
 
     //byte counter within current state
     Reg#(UInt#(9)) rg_cnt <- mkReg(0);
@@ -131,7 +132,7 @@ module mkJPEGFramewriter#(Bool en_chroma)(JPEGFramewriter_ifc);
 
     //SOF0: grayscale uses 1 component, color uses 3 components
     function Bit#(8) sof0_byte(UInt#(9) idx);
-        Bit#(8) sampfac = 'h11;
+        Bit#(8) sampfac = rg_422 ? 'h21 : 'h11;     //4:2:2 samples Y 2 x 1
         if(!en_chroma) begin
             return case(idx)
                 0:  'hFF; 1:  'hC0;                     //SOF0 marker
@@ -377,7 +378,8 @@ module mkJPEGFramewriter#(Bool en_chroma)(JPEGFramewriter_ifc);
     endrule
 
 
-    method Action configure(Bit#(16) width, Bit#(16) height);
+    method Action configure(Bit#(16) width, Bit#(16) height, Bool sub422);
+        rg_422    <= sub422;
         rg_width  <= width;
         rg_height <= height;
     endmethod

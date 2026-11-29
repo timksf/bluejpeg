@@ -34,7 +34,7 @@ module [Module] mkTestJPEGBitAccuracy(TestHandler_ifc);
     function print_s  = print_mod_pre_color_t_s;
     function print_fmt = print_mod_pre_color_t_f;
 
-    let t1 <- mkTestCase;
+    let t1 <- mkTestCase(SAMPLING_444);
 
     Stmt s = seq
         t1.go();
@@ -53,7 +53,12 @@ module [Module] mkTestJPEGBitAccuracy(TestHandler_ifc);
 
 endmodule
 
-module [Module] mkTestCase(TestHandler_ifc)
+/*
+ * One frame per sampling, compared with the C++ reference. SAMPLING_422_IN receives the pair averages of Cb and Cr
+ * as the reference computes them, the other samplings receive 4:4:4 pixels. SAMPLING_RUNTIME encodes 4:2:2, 4:4:4
+ * and 4:2:2 frames in a row, switched with CTRL.S422.
+ */
+module [Module] mkTestCase#(Sampling_t sampling)(TestHandler_ifc)
     provisos(
         NumAlias#(n_pixels, TMul#(InputWidth, InputHeight)),
         NumAlias#(ram_words, 'd3_000_000)
@@ -78,6 +83,7 @@ module [Module] mkTestCase(TestHandler_ifc)
             en_tiler            : True,
             double_buffer_tiler : False,
             en_chroma           : True,
+            sampling            : sampling,
             shallow_dct         : False
         };
     BlueJPEG_ifc dut <- mkBlueJPEG(jpeg_cfg);
@@ -108,6 +114,7 @@ module [Module] mkTestCase(TestHandler_ifc)
     Reg#(UInt#(32)) rg_out_count    <- mkReg(0);
     Reg#(UInt#(32)) rg_pixel_idx    <- mkReg(0);
     Reg#(UInt#(32)) rg_ref_bytes    <- mkReg(0);
+    Reg#(YC_t)      rg_odd_pixel    <- mkRegU;
 
     //SimRAM layout (word-addressed):
     //[0 .. n_pixels-1]                     : input image pixels
@@ -118,25 +125,36 @@ module [Module] mkTestCase(TestHandler_ifc)
 
     //sub-FSMs
 
-    //feed pixels from SimRAM into DUT via AXI stream
+    function ActionValue#(YCbCr_t) read_ycbcr(UInt#(32) idx);
+        actionvalue
+            let      word <- read_word_SimRAM(rg_ram_ptr, extend(idx));
+            Bit#(24) rgb  = truncate(pack(word));
+            Bit#(32) ycc  = rgb2ycbcr_ref(unpack(rgb[23:16]), unpack(rgb[15:8]), unpack(rgb[7:0]));
+            return unpack(ycc[23:0]);
+        endactionvalue
+    endfunction
+
+    function UInt#(8) average(UInt#(8) a, UInt#(8) b) = truncate((zeroExtend(a) + zeroExtend(b) + UInt#(9)'(1)) >> 1);
+
+    //feed pixels from SimRAM into DUT via AXI stream, 4:2:2 input sends { Y0, Cb } and { Y1, Cr } per pixel pair
     Stmt feed_pixels = seq
         rg_pixel_idx <= 0;
         while(rg_pixel_idx < fromInteger(valueOf(n_pixels))) action
-            let word <- read_word_SimRAM(rg_ram_ptr, extend(rg_pixel_idx));
-            Bit#(24) pixel = truncate(pack(word));
-            Bit#(32) ycbcr_raw = rgb2ycbcr_ref(
-                unpack(pixel[23:16]),
-                unpack(pixel[15:08]),
-                unpack(pixel[07:00])
-            );
-            YCbCr_t pix_ycbcr = YCbCr_t {
-                y:  unpack(ycbcr_raw[23:16]),
-                cb: unpack(ycbcr_raw[15:08]),
-                cr: unpack(ycbcr_raw[07:00])
-            };
+            Bit#(24) data = 0;
+            if(sampling != SAMPLING_422_IN) begin
+                let p <- read_ycbcr(rg_pixel_idx);
+                data = pack(p);
+            end else if(pack(rg_pixel_idx)[0] == 0) begin
+                let p0 <- read_ycbcr(rg_pixel_idx);
+                let p1 <- read_ycbcr(rg_pixel_idx + 1);
+                data = zeroExtend(pack(YC_t { y: p0.y, c: average(p0.cb, p1.cb) }));
+                rg_odd_pixel <= YC_t { y: p1.y, c: average(p0.cr, p1.cr) };
+            end else begin
+                data = zeroExtend(pack(rg_odd_pixel));
+            end
             let is_last = (rg_pixel_idx == fromInteger(valueOf(n_pixels) - 1));
             i_axis_tx.pkg.put(AXI4_Stream_Pkg {
-                data: pack(pix_ycbcr),
+                data: data,
                 user: ?,
                 keep: unpack(-1),
                 dest: 0,
@@ -172,54 +190,91 @@ module [Module] mkTestCase(TestHandler_ifc)
     Reg#(UInt#(32)) rg_mismatch <- mkReg(0);
     Reg#(Bool)      rg_cmp_pass <- mkReg(True);
 
+    function Stmt encode_frame(Bool frame_422);
+        return seq
+            rg_out_count <= 0;
+            rg_finished  <= False;
+            rg_mismatch  <= 0;
+
+            //the frame's chroma sampling, 0 is 4:4:4 and 1 is 4:2:2
+            action
+                let n <- jpeg_encode_ref(input_image_path, frame_422 ? 1 : 0, rg_ram_ptr, ref_out_base);
+                rg_ref_bytes <= n;
+            endaction
+            print_fmt($format("SW reference: %0d bytes, %s", rg_ref_bytes, frame_422 ? "4:2:2" : "4:4:4"), GREEN);
+
+            action
+                let start_bit <- i_cfg_acc.field_bit("CTRL", "START");
+                let s422_bit  <- i_cfg_acc.field_bit("CTRL", "S422");
+                i_cfg_acc.write_reg_req("CTRL", (1 << start_bit) | (frame_422 ? 1 << s422_bit : 0));
+            endaction
+            bjpeg_expect_wr_ok(i_cfg_acc);
+
+            par
+                feed_pixels;
+                collect_output;
+                bjpeg_poll_done(i_cfg_acc, rg_axil_rsp);
+            endpar
+
+            if(rg_out_count != rg_ref_bytes) seq
+                print_fmt($format("ERROR: byte count mismatch: HW=%0d, SW=%0d", rg_out_count, rg_ref_bytes), RED);
+                rg_cmp_pass <= False;
+            endseq
+
+            //byte-by-byte comparison (use min of both counts)
+            rg_cmp_idx <= 0;
+            while(rg_cmp_idx < rg_out_count && rg_cmp_idx < rg_ref_bytes) seq
+                action
+                    let hw_word  <- read_word_SimRAM(rg_ram_ptr, hw_out_base  + extend(rg_cmp_idx));
+                    let ref_word <- read_word_SimRAM(rg_ram_ptr, ref_out_base + extend(rg_cmp_idx));
+                    Bit#(8) hw_byte  = truncate(pack(hw_word));
+                    Bit#(8) ref_byte = truncate(pack(ref_word));
+                    if(hw_byte != ref_byte) begin
+                        if(rg_mismatch < 10)
+                            print_fmt($format("MISMATCH at byte %0d: HW=0x%02x, SW=0x%02x", rg_cmp_idx, hw_byte, ref_byte), RED);
+                        rg_mismatch <= rg_mismatch + 1;
+                        rg_cmp_pass <= False;
+                    end
+                    rg_cmp_idx <= rg_cmp_idx + 1;
+                endaction
+            endseq
+            print_fmt($format("Frame compared: %0d bytes, %0d mismatches", rg_out_count, rg_mismatch), rg_mismatch == 0 ? GREEN : RED);
+        endseq;
+    endfunction
+
     //main test sequence
 
     Stmt main = seq
-        rg_out_count <= 0;
-        rg_finished  <= False;
-        rg_axil_rsp  <= 0;
-        rg_cmp_idx   <= 0;
-        rg_mismatch  <= 0;
-        rg_cmp_pass  <= True;
+        rg_axil_rsp <= 0;
+        rg_cmp_pass <= True;
 
-        print_fmt($format("=== TestJPEGBitAccuracy start ==="), GREEN);
+        print_fmt($format("=== TestJPEGBitAccuracy start, ") + fshow(sampling) + $format(" ==="), GREEN);
 
-        //phase 1: create SimRAM and load image
         action
             let ram <- create_SimRAM(fromInteger(valueOf(ram_words)), fromInteger(valueof(TDiv#(WordWidth, 8))));
             rg_ram_ptr <= ram;
         endaction
-        print_s("Loading image into SimRAM...", YELLOW);
         action
             let img <- create_ImageLoader(input_image_path);
             rg_img_load_ptr <= img;
         endaction
         write_to_mem_interleaved_ImageLoader(rg_img_load_ptr, rg_ram_ptr, 0);
-        print_s("Image loaded", GREEN);
 
-        //phase 2: run SW reference encoder
-        print_s("Running SW reference encoder...", YELLOW);
-        action
-            //full-resolution chroma, matching the hardware
-            let n <- jpeg_encode_ref(input_image_path, 0, rg_ram_ptr, ref_out_base);
-            rg_ref_bytes <= n;
-        endaction
-        print_fmt($format("SW reference: %0d bytes", rg_ref_bytes), GREEN);
-
-        //phase 3: wait for table init
-        print_s("Waiting for default table init...", YELLOW);
         bjpeg_wait_tables_ready(i_cfg_acc, rg_axil_rsp);
-
-        //phase 4: generate Huffman codes (4 tables)
-        print_s("Generating Huffman codes...", YELLOW);
         bjpeg_trigger_codegen(i_cfg_acc, rg_axil_rsp, 0);  //DC_Luma
         bjpeg_trigger_codegen(i_cfg_acc, rg_axil_rsp, 1);  //DC_Chroma
         bjpeg_trigger_codegen(i_cfg_acc, rg_axil_rsp, 2);  //AC_Luma
         bjpeg_trigger_codegen(i_cfg_acc, rg_axil_rsp, 3);  //AC_Chroma
-        print_s("Huffman code generation complete", GREEN);
 
-        //phase 5: configure BlueJPEG
-        print_s("Configuring BlueJPEG...", YELLOW);
+        i_cfg_acc.read_reg_req("STS");
+        action
+            let rsp <- i_cfg_acc.read_reg_rsp();
+            if(tpl_1(rsp)[9:8] != pack(sampling)) begin
+                print_fmt($format("ERROR: STS.SMP %0d does not match the build", tpl_1(rsp)[9:8]), RED);
+                $fatal(1);
+            end
+        endaction
+
         action
             Bit#(16) img_height = fromInteger(valueof(InputHeight));
             Bit#(16) img_width  = fromInteger(valueof(InputWidth));
@@ -227,59 +282,16 @@ module [Module] mkTestCase(TestHandler_ifc)
         endaction
         bjpeg_expect_wr_ok(i_cfg_acc);
 
-        //phase 6: start encoder
-        print_s("Starting BlueJPEG encoder...", YELLOW);
-        action
-            let start_bit <- i_cfg_acc.field_bit("CTRL", "START");
-            Bit#(32) start_mask = 1 << start_bit;
-            i_cfg_acc.write_reg_req("CTRL", start_mask);
-        endaction
-        bjpeg_expect_wr_ok(i_cfg_acc);
-
-        //phase 7: feed pixels + collect output + poll done
-        par
-            feed_pixels;
-            collect_output;
-            bjpeg_poll_done(i_cfg_acc, rg_axil_rsp);
-        endpar
-
-        print_fmt($format("HW encoding complete, %0d bytes output", rg_out_count), GREEN);
-
-        //phase 8: compare HW vs SW reference
-        print_s("Comparing HW output against SW reference...", YELLOW);
-
-        //check byte counts match
-        if(rg_out_count != rg_ref_bytes) seq
-            print_fmt($format("ERROR: byte count mismatch: HW=%0d, SW=%0d",
-                rg_out_count, rg_ref_bytes), RED);
-            rg_cmp_pass <= False;
+        if(sampling == SAMPLING_RUNTIME) seq
+            encode_frame(True);
+            encode_frame(False);
+            encode_frame(True);
+        endseq else seq
+            encode_frame(sampling != SAMPLING_444);
         endseq
-
-        //byte-by-byte comparison (use min of both counts)
-        rg_cmp_idx <= 0;
-        while(rg_cmp_idx < rg_out_count && rg_cmp_idx < rg_ref_bytes) seq
-            action
-                let hw_word  <- read_word_SimRAM(rg_ram_ptr, hw_out_base  + extend(rg_cmp_idx));
-                let ref_word <- read_word_SimRAM(rg_ram_ptr, ref_out_base + extend(rg_cmp_idx));
-                Bit#(8) hw_byte  = truncate(pack(hw_word));
-                Bit#(8) ref_byte = truncate(pack(ref_word));
-                if(hw_byte != ref_byte) begin
-                    if(rg_mismatch < 10)
-                        print_fmt($format("MISMATCH at byte %0d: HW=0x%02x, SW=0x%02x",
-                            rg_cmp_idx, hw_byte, ref_byte), RED);
-                    rg_mismatch <= rg_mismatch + 1;
-                    rg_cmp_pass <= False;
-                end
-                rg_cmp_idx <= rg_cmp_idx + 1;
-            endaction
-        endseq
-
-        if(rg_mismatch > 0)
-            print_fmt($format("Total mismatches: %0d out of %0d bytes",
-                rg_mismatch, rg_out_count), RED);
 
         if(rg_cmp_pass)
-            print_fmt($format("=== TestJPEGBitAccuracy PASSED === (%0d bytes match)", rg_out_count), GREEN);
+            print_fmt($format("=== TestJPEGBitAccuracy PASSED ==="), GREEN);
         else
             action
                 print_fmt($format("ERROR: TestJPEGBitAccuracy FAILED"), RED);
