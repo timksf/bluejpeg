@@ -18,6 +18,7 @@ import BlueJPEGTestHelper :: *;
 import CamJpegRegs :: *;
 import CamJpegSystem :: *;
 import TestHelper :: *;
+import Types :: *;
 import UdpModel :: *;
 
 typedef 192 CamTestWidth;
@@ -26,8 +27,8 @@ typedef 192 CamTestHeight;
 String cam_input_image = `ASSETS_DIR + "/sample_192x192.bmp";
 
 /*
- * Camera JPEG system with a modeled YUV444 camera and UDP sink. The camera sends the test image in YCbCr as Y, Cb,
- * Cr bytes in two-byte beats, the reference is the C++ encoder on the same pixels. Checks: frames while disabled
+ * Camera JPEG system with a modeled YUYV camera and UDP sink. The camera sends the test image in 4:2:2 with the pair
+ * averages of Cb and Cr, the reference is the C++ encoder in 4:2:2 on the same image. Checks: frames while disabled
  * are not encoded, back-to-back frames are encoded or skipped and every encoded frame matches the reference, a
  * frame with a short line is completed and counted as bad, SINGLE.
  */
@@ -73,7 +74,7 @@ module [Module] mkCamJpegSystemTest#(CamJpegSystem_ifc i_dut)(TestHandler_ifc);
     Integer height = valueOf(CamTestHeight);
     UInt#(32) npix = fromInteger(width * height);
 
-    //test data: source RGB as { R, G, B }, the camera pixels as { Y, Cb, Cr } and the JPEG reference
+    //test data: source RGB as { R, G, B }, its pixels as { Y, Cb, Cr } and the 4:2:2 JPEG reference
     Reg#(UInt#(64)) rg_rgb       <- mkReg(0);
     Reg#(UInt#(64)) rg_ycc       <- mkReg(0);
     Reg#(UInt#(64)) rg_reference <- mkReg(0);
@@ -137,30 +138,37 @@ module [Module] mkCamJpegSystemTest#(CamJpegSystem_ifc i_dut)(TestHandler_ifc);
         endseq;
     endfunction
 
-    //byte j of a line on the wire: Y, Cb, Cr of pixel j / 3
-    function ActionValue#(Bit#(8)) wire_byte(UInt#(32) y, UInt#(32) j);
+    function UInt#(8) pair_avg(UInt#(8) a, UInt#(8) b) = truncate((zeroExtend(a) + zeroExtend(b) + UInt#(9)'(1)) >> 1);
+
+    //pixel of a line as { C, Y }, the pair average of Cb on even and Cr on odd columns
+    function ActionValue#(YC_t) camera_pixel(UInt#(32) y, UInt#(32) x);
         actionvalue
-            let      word <- read_word_SimRAM(rg_ycc, extend(y * fromInteger(width) + j / 3));
-            Bit#(24) ycc  = truncate(pack(word));
-            return case(j % 3) 0: ycc[23:16]; 1: ycc[15:8]; default: ycc[7:0]; endcase;
+            let     pair  = x & (~1);
+            let     w0    <- read_word_SimRAM(rg_ycc, extend(y * fromInteger(width) + pair));
+            let     w1    <- read_word_SimRAM(rg_ycc, extend(y * fromInteger(width) + pair + 1));
+            YCbCr_t p0    = unpack(truncate(pack(w0)));
+            YCbCr_t p1    = unpack(truncate(pack(w1)));
+            Bool    odd   = pack(x)[0] == 1;
+            return YC_t {
+                y: odd ? p1.y : p0.y,
+                c: odd ? pair_avg(p0.cr, p1.cr) : pair_avg(p0.cb, p1.cb)
+            };
         endactionvalue
     endfunction
 
-    //rg_src_count frames with short blanking, the camera does not wait for the system, rg_src_x counts beats
-    Integer beats = width * 3 / 2;
+    //rg_src_count frames with short blanking, the camera does not wait for the system
     Stmt send_frames = seq
         for(rg_src_n <= 0; rg_src_n < rg_src_count; rg_src_n <= rg_src_n + 1) seq
             for(rg_src_y <= 0; rg_src_y < fromInteger(height); rg_src_y <= rg_src_y + 1) seq
-                for(rg_src_x <= 0; rg_src_x < fromInteger(beats) - (rg_src_y == rg_short ? 3 : 0); rg_src_x <= rg_src_x + 1) action
-                    let  lo   <- wire_byte(rg_src_y, 2 * rg_src_x);
-                    let  hi   <- wire_byte(rg_src_y, 2 * rg_src_x + 1);
-                    Bool last = rg_src_x + 1 == fromInteger(beats) - (rg_src_y == rg_short ? 3 : 0);
+                for(rg_src_x <= 0; rg_src_x < fromInteger(width) - (rg_src_y == rg_short ? 2 : 0); rg_src_x <= rg_src_x + 1) action
+                    let  p    <- camera_pixel(rg_src_y, rg_src_x);
+                    Bool last = rg_src_x + 1 == fromInteger(width) - (rg_src_y == rg_short ? 2 : 0);
                     i_cam.pkg.put(AXI4_Stream_Pkg {
-                        data: { hi, lo },
+                        data: pack(p),
                         user: pack(rg_src_x == 0 && rg_src_y == 0),
                         keep: '1,
                         dest: 0,
-                        id:   'h24,
+                        id:   'h1e,
                         last: last
                     });
                 endaction
@@ -236,7 +244,7 @@ module [Module] mkCamJpegSystemTest#(CamJpegSystem_ifc i_dut)(TestHandler_ifc);
             write_word_SimRAM(rg_ycc, extend(rg_i), unpack(zeroExtend(rgb2ycbcr_ref(unpack(rgb[23:16]), unpack(rgb[15:8]), unpack(rgb[7:0]))[23:0])));
         endaction
         action
-            let length <- jpeg_encode_ycbcr_ref(rg_ycc, fromInteger(width), fromInteger(height), rg_reference, 0);
+            let length <- jpeg_encode_ref(cam_input_image, 1, rg_reference, 0);
             check(length > 0, $format("empty C++ reference"));
             rg_ref_len <= length;
         endaction

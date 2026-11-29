@@ -126,7 +126,7 @@ module mkCamTapInputs#(Bit#(1) tms_in, Bit#(1) tdi_in, JTAGSystem_ifc#(PA200T_UD
 endmodule
 
 /*
- * OV5640 (J4) -> DphyRx7 -> CSI-2 receiver -> YUV444 unpack -> frame gate -> BlueJPEG -> UDP packetizer -> RGMII.
+ * OV5640 (J4) -> DphyRx7 -> CSI-2 receiver -> frame gate -> BlueJPEG -> UDP packetizer -> RGMII.
  *
  * Bus map of the JTAG master: SYS 0x0000 (CamJpegRegs), MDIO 0x1000, ETH 0x2000, JPEG 0x4000 (encoder registers),
  * CAM 0x8000 (sensor reset, SCCB at 0x8080, receiver at 0x8400). The sensor boots from rom/ov5640.hex after

@@ -16,19 +16,13 @@ import CamJpegRegs :: *;
 import Types :: *;
 import UdpPacketizer :: *;
 
-//frame start on the first pixel, line end on the last pixel of every line
-typedef struct {
-    Bool sof;
-    Bool eol;
-} CamSync_t deriving(Bits, Eq, FShow);
-
 typedef enum { GATE_IDLE, GATE_PASS, GATE_FILL } CamGate_t deriving(Bits, Eq, FShow);
 
 //pixel written for the missing part of a bad frame
-YCbCr_t cam_fill_pixel = YCbCr_t { y: 16, cb: 128, cr: 128 };
+YC_t cam_fill_pixel = YC_t { y: 16, c: 128 };
 
 interface CamJpegSystem_ifc;
-    interface AXI4_Stream_Rd_Fab#(16, 1)      s_cam;           //YUV444 from the two-lane receiver
+    interface AXI4_Stream_Rd_Fab#(16, 1)      s_cam;           //YUYV from the two-lane receiver, one pixel per beat
     interface AXI4_Lite_Slave_Rd_Fab#(32, 32) s_jpeg_rd;
     interface AXI4_Lite_Slave_Wr_Fab#(32, 32) s_jpeg_wr;
     interface AXI4_Lite_Slave_Rd_Fab#(32, 32) s_sys_rd;
@@ -50,56 +44,16 @@ function BlueJPEGCfg_t#(max_w, 12, 12, 8) cam_encoder_cfg(Clock clk_dct, Reset r
         en_tiler:            True,
         double_buffer_tiler: True,
         en_chroma:           True,
-        sampling:            SAMPLING_444,
+        sampling:            SAMPLING_422_IN,
         shallow_dct:         False
     };
 endfunction
 
 /*
- * YUV444 long packet payload, two bytes per beat as the two-lane CSI-2 receiver delivers it, to one pixel per three
- * bytes in the order Y, Cb, Cr. Three beats give two pixels, so at most one pixel leaves per beat. A frame start
- * drops held bytes, a line end drops bytes that do not fill a pixel.
- */
-module mkCamYuv444Unpack#(Get#(AXI4_Stream_Pkg#(16, 1)) beats, Put#(Tuple2#(YCbCr_t, CamSync_t)) pixels)(Empty);
-    Reg#(UInt#(2)) rg_held <- mkReg(0);
-    Reg#(Bit#(8))  rg_b0   <- mkReg(0);
-    Reg#(Bit#(8))  rg_b1   <- mkReg(0);
-    Reg#(Bool)     rg_sof  <- mkReg(False);
-
-    function Action emit(Bit#(8) y, Bit#(8) cb, Bit#(8) cr, Bool eol);
-        return pixels.put(tuple2(YCbCr_t { y: unpack(y), cb: unpack(cb), cr: unpack(cr) }, CamSync_t { sof: rg_sof, eol: eol }));
-    endfunction
-
-    rule r_unpack;
-        let      beat <- beats.get;
-        Bool     sof  = beat.user[0] == 1;
-        UInt#(2) held = sof ? 0 : rg_held;
-        Bit#(8)  lo   = beat.data[7:0];
-        Bit#(8)  hi   = beat.data[15:8];
-
-        case(held)
-            0: begin
-                rg_b0   <= lo;
-                rg_b1   <= hi;
-                rg_sof  <= sof;
-                rg_held <= beat.last ? 0 : 2;
-            end
-            1: begin
-                emit(rg_b0, lo, hi, beat.last);
-                rg_held <= 0;
-            end
-            default: begin
-                emit(rg_b0, rg_b1, lo, beat.last);
-                rg_b0   <= hi;
-                rg_sof  <= False;
-                rg_held <= beat.last ? 0 : 1;
-            end
-        endcase
-    endrule
-endmodule
-
-/*
- * Camera stream -> YUV444 unpack -> frame gate -> encoder -> UDP packetizer.
+ * Camera stream -> frame gate -> encoder -> UDP packetizer.
+ *
+ * The receiver delivers YUYV with two bytes per beat, so every beat is one 4:2:2 pixel { C, Y } as the encoder takes
+ * it, tuser marks the first pixel of a frame and tlast the last pixel of every line.
  *
  * A frame start that finds the gate enabled and the encoder idle starts the encoder, and the gate passes exactly
  * FRMSZ pixels from it. Frames starting while the encoder is busy are skipped. A line of the wrong length or an
@@ -111,11 +65,11 @@ module [Module] mkCamJpegSystem#(BlueJPEG_ifc i_enc)(CamJpegSystem_ifc);
     BlueCSR_AXI4Lite_ifc#(32, 32, 0)               i_axi  <- mkBlueCSRAXI4LiteAdapter(i_regs.external, 1, 1);
     CamJpegRegs_ifc                                regs   = i_regs.internal;
 
-    //camera beats -> pixels
-    AXI4_Stream_Rd#(16, 1)              i_cam    <- mkAXI4_Stream_Rd(2);
-    FIFOF#(Tuple2#(YCbCr_t, CamSync_t)) f_pixels <- mkFIFOF;
+    //camera beats, one pixel each
+    AXI4_Stream_Rd#(16, 1)           i_cam    <- mkAXI4_Stream_Rd(2);
+    FIFOF#(AXI4_Stream_Pkg#(16, 1))  f_pixels <- mkFIFOF;
 
-    mkCamYuv444Unpack(i_cam.pkg, toPut(f_pixels));
+    mkConnection(i_cam.pkg, toPut(f_pixels));
 
     //gate -> encoder -> packetizer
     FIFOF#(AXI4_Stream_Pkg#(24, 0)) f_enc        <- mkFIFOF;
@@ -134,15 +88,17 @@ module [Module] mkCamJpegSystem#(BlueJPEG_ifc i_enc)(CamJpegSystem_ifc);
     Reg#(UInt#(16)) rg_y     <- mkReg(0);
     PulseWire       pw_start <- mkPulseWire;
 
-    match {.pixel, .sync} = f_pixels.first;
+    YC_t pixel     = unpack(f_pixels.first.data);
+    Bool sof       = f_pixels.first.user[0] == 1;
+    Bool eol       = f_pixels.first.last;
     Bool wanted    = regs.enable || regs.single;
-    Bool take      = sync.sof && wanted && !i_enc.busy;
+    Bool take      = sof && wanted && !i_enc.busy;
     Bool line_end  = rg_x + 1 >= regs.width;
     Bool frame_end = line_end && rg_y + 1 >= regs.height;
 
-    function Action pass(YCbCr_t p);
+    function Action pass(YC_t p);
         action
-            f_enc.enq(AXI4_Stream_Pkg { data: pack(p), user: 0, keep: '1, dest: 0, id: 0, last: frame_end });
+            f_enc.enq(AXI4_Stream_Pkg { data: zeroExtend(pack(p)), user: 0, keep: '1, dest: 0, id: 0, last: frame_end });
             rg_x <= line_end ? 0 : rg_x + 1;
             rg_y <= frame_end ? 0 : (line_end ? rg_y + 1 : rg_y);
         endaction
@@ -161,19 +117,19 @@ module [Module] mkCamJpegSystem#(BlueJPEG_ifc i_enc)(CamJpegSystem_ifc);
 
     rule r_drop (rg_state == GATE_IDLE && !take);
         f_pixels.deq;
-        if(sync.sof && wanted) regs.frame_skip;
+        if(sof && wanted) regs.frame_skip;
     endrule
 
-    rule r_pass (rg_state == GATE_PASS && !sync.sof);
+    rule r_pass (rg_state == GATE_PASS && !sof);
         f_pixels.deq;
         pass(pixel);
-        if(sync.eol != line_end) regs.frame_bad;
-        if(frame_end)                 rg_state <= GATE_IDLE;
-        else if(sync.eol != line_end) rg_state <= GATE_FILL;
+        if(eol != line_end) regs.frame_bad;
+        if(frame_end)            rg_state <= GATE_IDLE;
+        else if(eol != line_end) rg_state <= GATE_FILL;
     endrule
 
     //early frame start, drained by r_drain
-    rule r_early_start (rg_state == GATE_PASS && sync.sof);
+    rule r_early_start (rg_state == GATE_PASS && sof);
         regs.frame_bad;
         rg_state <= GATE_FILL;
     endrule

@@ -74,7 +74,7 @@ endmodule
 interface PA200T_CAM_Sensor_ifc;
     interface PA200T_MIPI_ifc                            mipi;
     interface Axi4LiteSlaveFab_ifc#(32, 32)              csr;
-    interface AXI4_Stream_Wr_Fab#(TMul#(CamLanes, 8), 1) axis;     //YUV444 video, two bytes per beat
+    interface AXI4_Stream_Wr_Fab#(TMul#(CamLanes, 8), 1) axis;     //YUYV video, one pixel of two bytes per beat
     method Bool                                          irq;
 endinterface
 

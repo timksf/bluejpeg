@@ -7,18 +7,16 @@ master and its boot sequencer from [bluei2c](https://github.com/timksf/bluei2c),
 [bluetech](https://github.com/timksf/bluetech).
 
 ```text
-OV5640 (J4) -> DphyRx7 -> CSI-2 receiver -> YUV444 unpack -> frame gate -> BlueJPEG -> UDP packetizer -> RGMII
+OV5640 (J4) -> DphyRx7 -> CSI-2 receiver -> frame gate -> BlueJPEG -> UDP packetizer -> RGMII
   ^ MCLK 23.8 MHz, RESETB, SCCB (boot sequence from hdl/rom/ov5640.hex)
 ```
 
 ## Data path
 
-- The sensor sends YUV444 over two lanes at 222 Mb/s each (`0x4300 = 0x20` with the ISP YUV path `0x501f = 0x00`,
-  `0x3035 = 0x12`), three bytes Y, Cb, Cr per pixel in long packets of data type 0x24, so the FPGA does no color
-  conversion
-- The receiver delivers two bytes per beat on AXI4-Stream, `tuser` on the first beat of a frame and `tlast` at the
-  end of every line. The unpacker turns three beats into two pixels and drops bytes left over at a frame start or
-  line end
+- The sensor sends YUV422 as YUYV over two lanes at 111 Mb/s each (`0x4300 = 0x30`, data type 0x1E)
+- The receiver delivers two bytes per beat on AXI4-Stream, so every beat is one pixel `{C, Y}` with Cb on even and
+  Cr on odd columns. `tuser` marks the first pixel of a frame and `tlast` the last pixel of every line. This is the
+  encoder's `SAMPLING_422_IN` input, so the system neither converts nor repacks pixels
 - A frame start that finds the gate enabled and the encoder idle starts the encoder, and the gate passes exactly
   `FRMSZ` pixels of that frame. Frames that start while the encoder is still busy are skipped and counted. A
   line of the wrong length or an early frame start ends the pass, the rest of the frame is filled with black and
@@ -31,28 +29,24 @@ The camera does not wait. Every frame start finds the encoder either idle (frame
 previous frame (frame skipped). Encoding every frame needs the encoder to finish a frame, including its last strip
 and the JPEG tail, within the camera's vertical blanking.
 
-### Sensor formats
+### Other sensor formats
 
-The OV5640 formatter builds its 24-bit outputs from the ISP's 16-bit 4:2:2 stream, so YUV444 carries the chroma
-detail of YUV422, as these board measurements show.
+Tried on the board and not used, both need 1.5 times the lane rate of YUV422.
 
-- RGB888 (`0x4300 = 0x2x` with `0x501f = 0x01`) is unusable. Every variant of the low nibble carries G and B, with
-  B twice and no R
-- YUV444 from a near-lossless capture (all quantization table entries 1, 268 KB per frame) of the camera image
-  shows the 4:2:2 origin. Within pixel pairs (2k, 2k + 1) Cb and Cr change 0.54 to 0.63 times as much as across
-  pairs, Y 0.94 times
-- The low nibble of `0x4300` picks the byte order, 0x20 Y Cb Cr, 0x22 Cb Y Cr, 0x24 Cb Cr Y
-
-YUV444 needs 1.5 times the lane rate of YUV422. VGA at 30 fps fills half of two 222 Mb/s lanes. 1080p at 30 fps
-would need about 1 Gb/s per lane, more than the receiver was verified at (672 Mb/s), so a 1080p mode runs at a
-lower frame rate and is not written yet.
+- RGB888 (`0x4300 = 0x20` to `0x25` with `0x501f = 0x01`) arrived with G and B only, B in two of the three bytes
+- YUV444 (`0x4300 = 0x20` with `0x501f = 0x00`, data type 0x24) works. In one near-lossless capture Cb and Cr changed
+  0.54 to 0.63 times as much within pixel pairs (2k, 2k + 1) as across them, Y 0.94 times. That is consistent with
+  chroma from a 4:2:2 source but no proof, the capture passed an RGB to YCbCr conversion in the FPGA
 
 ## Build variants
 
 | Top | Make options | Widest frame | Encoder | DCT | Pixel rate limit |
 | --- | --- | ---: | --- | --- | --- |
-| `mkPA200T_CAM_JPEG_Top` | `SYSTEM=cam` | 640 | 125 MHz system clock | 25 MHz | 41.7 Mpixel/s |
-| `mkPA200T_CAM_JPEG_Top1080` | `SYSTEM=cam TOP_MODULE=mkPA200T_CAM_JPEG_Top1080` | 1920 | 200 MHz behind a clock crossing | 25 MHz | 66.7 Mpixel/s |
+| `mkPA200T_CAM_JPEG_Top` | `SYSTEM=cam` | 640 | 125 MHz system clock | 25 MHz | 62.5 Mpixel/s |
+| `mkPA200T_CAM_JPEG_Top1080` | `SYSTEM=cam TOP_MODULE=mkPA200T_CAM_JPEG_Top1080` | 1920 | 200 MHz behind a clock crossing | 25 MHz | 100 Mpixel/s |
+
+1080p30 needs the 200 MHz encoder. The sensor sends its 1080 active of 1120 lines at about 64 Mpixel/s and does not
+wait, which is above the 62.5 Mpixel/s limit at 125 MHz.
 
 The board top builds the encoder and hands it to `mkCamJpegSystem`, which takes any `BlueJPEG_ifc`. The VGA top
 keeps the tiler line buffers at 640 pixels, which shortens the build and leaves more timing margin. The system
@@ -69,7 +63,7 @@ so `busy` rises in the cycle after the call and callers need no retry.
 | `0x0000` | `0x1000` | SYS, the system registers in `CamJpegRegs.bsv` (module ID 4, version 1) |
 | `0x1000` | `0x1000` | MDIO controller |
 | `0x2000` | `0x1000` | ETH, the UDP/IP endpoint registers |
-| `0x4000` | `0x2000` | JPEG, the encoder registers listed in the top-level README (module ID 1) |
+| `0x4000` | `0x2000` | JPEG, the encoder registers in [`registers.md`](registers.md) (module ID 1) |
 | `0x8000` | `0x1000` | CAM with `CAM_ID` at 0x00, `CAM_CTRL.RESET_N` at 0x04, SCCB at 0x80 (bluei2c), CSI-2 receiver at 0x400 (bluemipi) |
 
 | Offset | Register | Contents |
@@ -90,15 +84,15 @@ against `RX_EXPECT`), JPEG bytes and encoding cycles from the encoder's `PERF2` 
 Run from the repository root inside `nix develop ./nix`.
 
 ```sh
-make -C hdl sim RUN_TEST=TestCamJpegSystem        # YUV444 camera model -> system -> UDP model
+make -C hdl sim RUN_TEST=TestCamJpegSystem        # YUYV camera model -> system -> UDP model
 make -C hdl sim RUN_TEST=TestCamJpegSystemAsync   # the same with the encoder behind the clock crossing
 make -C hdl bitstream SYSTEM=cam                  # VGA
 make -C hdl bitstream SYSTEM=cam TOP_MODULE=mkPA200T_CAM_JPEG_Top1080
 ```
 
-`TestCamJpegSystem` sends the 192 × 192 test image as YUV444 payload. It checks that frames are not encoded while
+`TestCamJpegSystem` sends the 192 × 192 test image as YUYV payload. It checks that frames are not encoded while
 disabled, that back-to-back frames are encoded or skipped with every encoded frame byte-identical to the C++
-reference on the same pixels, that a frame with a short line is completed and counted as bad, and `SINGLE`.
+reference in 4:2:2, that a frame with a short line is completed and counted as bad, and `SINGLE`.
 
 ## Running on the board
 
@@ -131,13 +125,16 @@ prints frame rate, frame size and incomplete frames once per second, `--save-eve
 
 ## Results
 
-PA200T, Vivado 2025.2, VGA bitstream (`mkPA200T_CAM_JPEG_Top`), 2026-11-29. Setup slack +0.403 ns, hold slack
-+0.058 ns, 12,823 LUTs, 12,759 registers.
+PA200T, Vivado 2025.2, VGA bitstream (`mkPA200T_CAM_JPEG_Top`), 2026-11-30. 12,658 LUTs, 12,605 registers, 20.5 BRAM
+tiles, setup slack +0.403 ns (RGMII input pins, +0.478 ns for the next path), hold slack +0.020 ns.
 
-| Mode | Frame rate | Encoded | Skipped | Bad | JPEG per frame |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| 640 × 480 YUV444, 222 Mb/s, color bars | 29.78 fps | 297 in 10 s | 0 | 0 | 16.7 KB |
+| Mode | Frame rate | Encoded | Skipped | Bad |
+| --- | ---: | ---: | ---: | ---: |
+| 640 × 480 YUV422, 111 Mb/s | 29.78 fps | 297 in 10 s | 0 | 0 |
 
-In 13 s the host received 387 complete frames and no incomplete ones. The receiver counted no CRC, ECC or frame
-check errors with `RX_EXPECT` at 480 lines of 1920 bytes. The color bars decode to the same RGB values as the
-earlier YUV422 path. The 1080p bitstream builds in bsc but was not run on the board after the switch to YUV444.
+The host received all 404 frames of the run, about 12 KB each with the color bars. The receiver counted no CRC, ECC
+or frame check errors and no drops, with `RX_EXPECT` at 480 lines of 1280 bytes. The color bars decode to the same
+RGB values as with the 4:4:4 encoder before.
+
+`mkPA200T_CAM_JPEG_Top1080` compiles and the sensor mode in `hdl/test/host/cam/ov5640_modes.tcl` ran with the 4:4:4
+encoder earlier. Neither was run on the board with the 4:2:2 encoder.

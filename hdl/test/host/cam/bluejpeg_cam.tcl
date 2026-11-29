@@ -82,7 +82,7 @@ proc cam_bringup {} {
     cam_wr 0x04 1
     sleep 30
     cam_seq boot
-    #receiver LP settle time for 222 Mb/s
+    #receiver LP settle time for 111 Mb/s
     rx_wr 0x0c 12
     echo "sensor [cam_id] booted"
 }
@@ -98,9 +98,9 @@ proc cam_check_ids {} {
     echo "camera system, JPEG and sensor map IDs verified"
 }
 
-#encoder and gate frame size, YUV444 long packets only (data type 0x24), encoder interrupt on frame done
+#encoder and gate frame size, YUYV long packets only (data type 0x1e), encoder interrupt on frame done
 proc cam_jpeg_setup {{width 640} {height 480}} {
-    if {$width <= 0 || $width > 1920 || ($width & 7) || ($height & 7)} { error "width and height must be multiples of eight, width up to 1920" }
+    if {$width <= 0 || $width > 1920 || ($width & 15) || ($height & 7)} { error "width must be a multiple of 16 up to 1920, height a multiple of 8" }
     cam_check_ids
     cam_sys_wr CTRL 0
     set deadline [expr {[clock milliseconds] + 10000}]
@@ -118,9 +118,9 @@ proc cam_jpeg_setup {{width 640} {height 480}} {
     cam_jpeg_wr 0x18 3
     cam_jpeg_wr 0x1c 1
     cam_sys_wr FRMSZ [expr {($height << 16) | $width}]
-    #the receiver also checks every frame against the gate's size, three bytes per pixel
-    rx_wr 0x20 [expr {0xf | (0x24 << 8) | (0x3f << 16)}]
-    rx_wr 0x24 [expr {(($width * 3) << 16) | $height}]
+    #the receiver also checks every frame against the gate's size, two bytes per pixel
+    rx_wr 0x20 [expr {0xf | (0x1e << 8) | (0x3f << 16)}]
+    rx_wr 0x24 [expr {(($width * 2) << 16) | $height}]
 }
 
 proc cam_stream {enable} { cam_sys_wr CTRL [expr {$enable ? 1 : 0}] }
