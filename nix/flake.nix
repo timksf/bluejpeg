@@ -53,6 +53,7 @@
                         libpng
                         libz
                         imagemagick
+                        ffmpeg-full
                         gcc13
                         cmake
                         ninja
