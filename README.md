@@ -187,6 +187,18 @@ make -C hdl bitstream SYSTEM=udp UDP_DEMO_200=1            # board image
 System and host tools in [`docs/udp-system.md`](docs/udp-system.md), board procedure and measurements
 in [`docs/1080p30-demo.md`](docs/1080p30-demo.md).
 
+## Example system with an OV5640 camera
+
+`hdl/src/system_cam` and `hdl/src/fpga/pa200t_cam` stream an OV5640 MIPI CSI-2 camera on the PA200T through the
+encoder and out as JPEG over UDP. A frame gate passes every camera frame that starts while the encoder is idle.
+On the board 640 × 480 runs at 29.78 fps with the encoder at 125 MHz, and 1920 × 1080 at 29.76 fps with the
+encoder at 200 MHz, every frame encoded. Details in [`docs/cam-system.md`](docs/cam-system.md).
+
+```sh
+make -C hdl sim RUN_TEST=TestCamJpegSystem                                    # camera model -> system -> UDP model
+make -C hdl bitstream SYSTEM=cam TOP_MODULE=mkPA200T_CAM_JPEG_Top200          # 1080p30 board image
+```
+
 ## Building and testing
 
 Run inside `nix develop ./nix` from the repository root. FPGA flows also need Vivado.
@@ -214,12 +226,13 @@ hdl/src/encoder/     encoder core, mkBlueJPEG and its pipeline stages
 hdl/src/synth/       synthesis tops and Vivado scripts for out-of-context runs
 hdl/src/system/      UART test system, pattern ROM to encoder to UART
 hdl/src/system_udp/  DDR3 and UDP system with loader, frame store, packetizer and clock crossings
-hdl/src/fpga/        PA200T board tops for both systems with PLLs, JTAG, pins and constraints
+hdl/src/system_cam/  camera system, YUV422 to 4:4:4, frame gate, encoder and UDP packetizer
+hdl/src/fpga/        PA200T board tops for the three systems with PLLs, JTAG, pins and constraints
 hdl/test/            Bluesim testbenches, hdl/test/bdpi holds the C++ reference models
 sw/                  C++ reference encoder
 docs/                design notes and measurements
 assets/              diagrams and test images
-dep/                 submodules such as BSVTools, blueethernet, bluecsr, bluefabric, bluej, blueuart and bluexlnx
+dep/                 submodules such as BSVTools, blueethernet, bluecsr, bluefabric, bluej, bluemipi, bluei2c, bluetech and blueuart
 ```
 
 ## Further work
