@@ -34,3 +34,12 @@
 [submodule "dep/blueethernet"]
 	path = dep/blueethernet
 	url = https://github.com/timksf/blueethernet
+[submodule "dep/bluemipi"]
+	path = dep/bluemipi
+	url = https://github.com/timksf/bluemipi.git
+[submodule "dep/bluei2c"]
+	path = dep/bluei2c
+	url = https://github.com/timksf/bluei2c.git
+[submodule "dep/bluetech"]
+	path = dep/bluetech
+	url = https://github.com/timksf/bluetech.git
