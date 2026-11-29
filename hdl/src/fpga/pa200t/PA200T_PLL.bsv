@@ -2,7 +2,7 @@ package PA200T_PLL;
 
 import Clocks :: *;
 import DefaultValue :: *;
-import BlueXLNX :: *;
+import BlueXilinx :: *;
 
 interface PA200T_PLL_ifc;
     interface Clock clk_sys;   //50 MHz, bus, JTAG bridge, encoder and pattern source
@@ -28,13 +28,13 @@ module mkPA200T_PLL#(Clock clk_200)(PA200T_PLL_ifc);
     cfg_pll.p_IS_RST_INVERTED = 1;
 
     Reset              rst_board        <- exposeCurrentReset;
-    ClockWire_ifc      i_feedback       <- mkClockWire(clocked_by clk_200);
-    PLLE2_ADV_ifc      i_pll            <- mkPLLE2_ADV(cfg_pll, clk_200, noClock, i_feedback.clk, clk_200, clocked_by clk_200);
-    ReadOnly#(Bit#(1)) i_feedback_value <- mkClockValue(i_pll.clkfbout);
-    Clock              clk_50           <- mkBUFGClock(i_pll.clkout0);
-    Clock              clk_125          <- mkBUFGClock(i_pll.clkout1);
+    ClockWire_ifc      i_feedback       <- clock_wire(clocked_by clk_200);
+    PLLE2_ADV_ifc      i_pll            <- plle2_adv(cfg_pll, clk_200, noClock, i_feedback.clk, clk_200, clocked_by clk_200);
+    ReadOnly#(Bit#(1)) i_feedback_value <- clock_value(i_pll.clkfbout);
+    Clock              clk_50           <- bufg_clock(i_pll.clkout0);
+    Clock              clk_125          <- bufg_clock(i_pll.clkout1);
 
-    ResetWire_ifc i_lock_reset <- mkResetWire(i_pll.locked);
+    ResetWire_ifc i_lock_reset <- reset_wire(i_pll.locked, clocked_by clk_200, reset_by noReset);
     Reset         rst_source   <- mkResetEither(rst_board, i_lock_reset.rst, clocked_by clk_200);
     Reset         rst_50       <- mkAsyncReset(2, rst_source, clk_50);
     Reset         rst_125      <- mkAsyncReset(2, rst_source, clk_125);

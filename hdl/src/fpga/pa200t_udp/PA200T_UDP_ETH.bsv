@@ -5,7 +5,7 @@ import Connectable :: *;
 import DefaultValue :: *;
 import GetPut :: *;
 import AXI4_Lite_Slave :: *;
-import BlueXLNX :: *;
+import BlueXilinx :: *;
 import BlueEthernet :: *;
 
 (* always_ready, always_enabled *)
@@ -19,7 +19,7 @@ endinterface
 
 module [Module] mkPA200T_UDP_MDIO(PA200T_UDP_MDIO_ifc);
     MdioAxiLite_ifc i_mdio <- mkMdioAxiLite;
-    IOBUF_ifc       i_io   <- mkIOBUF(defaultValue);
+    IOBUF_ifc       i_io   <- iobuf(defaultValue);
 
     mkConnection(i_io.i,             i_mdio.pins.mdio_i);
     mkConnection(i_mdio.pins.mdio_o, i_io.o);
@@ -66,9 +66,9 @@ module [Module] mkPA200T_UDP_ETH#(Clock clk_125, Clock clk_125_90, Reset rst_125
     RgmiiMacParameters cfg_mac = defaultValue;
 
     UdpRgmiiAxiLite_ifc     i_eth      <- mkUdpRgmiiAxiLite(cfg_udp, cfg_mac, clk_125, clk_125_90, rst_125, rgmii_rxc);
-    IDELAYE2s_Fixed_ifc#(5) i_rx_delay <- mkIDELAYE2s_Fixed(idelaye2_fixed(11), clocked_by rgmii_rxc, reset_by noReset);
-    IDELAYCTRL_ifc          i_dly_ctrl <- mkIDELAYCTRL(clocked_by clk_200, reset_by rst_200);
-    ReadOnly#(Bit#(1))      i_txc      <- mkClockValue(i_eth.pins.tx_clk);
+    IDELAYE2s_Fixed_ifc#(5) i_rx_delay <- idelaye2s_fixed(idelaye2_fixed_cfg(11), clocked_by rgmii_rxc, reset_by noReset);
+    IDELAYCTRL_ifc          i_dly_ctrl <- idelayctrl(clocked_by clk_200, reset_by rst_200);
+    ReadOnly#(Bit#(1))      i_txc      <- clock_value(i_eth.pins.tx_clk);
 
     rule r_unused_mdio;
         i_eth.mdio.mdio_i(1);

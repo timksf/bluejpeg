@@ -4,6 +4,7 @@
 #   make rom                                    regenerate rom/pattern_192x192.mem from assets/sample_192x192.bmp
 #   make bitstream                              PA200T bitstream via BSVTools vivado_tcl (src/fpga/pa200t/script/synth.tcl)
 #   make bitstream SYNTH=ooc TOP_MODULE=mkBlueJPEGTop_1920_12   out-of-context synthesis of a core variant (src/synth)
+#   make bitstream SYSTEM=cam                   PA200T camera -> JPEG -> UDP design (src/fpga/pa200t_cam)
 
 ifeq ($(SYSTEM),udp)
 UDP_MEMORY      ?= mig
@@ -16,6 +17,14 @@ MAIN_MODULE      := fpga/pa200t_udp/PA200T_UDP_JPEG
 TOP_MODULE       ?= mkPA200T_UDP_JPEG_Top
 PROJECT_NAME     := BlueJPEG_PA200T_UDP
 SCRIPT           := $(CURDIR)/src/fpga/pa200t_udp/script/synth.tcl
+endif
+
+# camera system: TOP_MODULE=mkPA200T_CAM_JPEG_Top200 puts the encoder on 200 MHz
+ifeq ($(SYSTEM),cam)
+MAIN_MODULE      := fpga/pa200t_cam/PA200T_CAM_JPEG
+TOP_MODULE       ?= mkPA200T_CAM_JPEG_Top
+PROJECT_NAME     := BlueJPEG_PA200T_CAM$(if $(filter mkPA200T_CAM_JPEG_Top200,$(TOP_MODULE)),_200)
+SCRIPT           := $(CURDIR)/src/fpga/pa200t_cam/script/synth.tcl
 endif
 
 ifeq ($(SYNTH),ooc)
@@ -41,17 +50,19 @@ BUILDDIR ?= build/$(if $(filter VERILOG,$(SIM_TYPE)),$(PROJECT_NAME)$(if $(filte
 
 ASSETS_DIR := $(abspath ../assets)
 ROM_DIR    := $(CURDIR)/rom
-ROM_FILES  := $(wildcard $(ROM_DIR)/*.mem)
+ROM_FILES  := $(wildcard $(ROM_DIR)/*.mem $(ROM_DIR)/*.hex)
 
 VIVADO_ADD_PARAMS :=
 CONSTRAINT_FILES  :=
-EXTRA_BSV_LIBS    := $(addprefix $(CURDIR)/src/,encoder system system_udp synth fpga/pa200t fpga/pa200t_udp) $(TEST_DIR)/bdpi
+EXTRA_BSV_LIBS    := $(addprefix $(CURDIR)/src/,encoder system system_udp system_cam synth fpga/common fpga/pa200t fpga/pa200t_udp fpga/pa200t_cam) $(TEST_DIR)/bdpi
 EXTRA_LIBRARIES   := png X11 z pthread
 RUN_FLAGS         :=
 
 EXTRA_FLAGS := -D "RUN_TEST=$(RUN_TEST)" -D "TESTNAME=mk$(RUN_TEST)"
 EXTRA_FLAGS += -show-schedule -D "BSV_TIMESCALE=1ns/1ps" -aggressive-conditions
 EXTRA_FLAGS += -D ASSETS_DIR=\"$(ASSETS_DIR)\"
+# the camera register maps (receiver statistics, SCCB) need more elaboration steps than the default
+EXTRA_FLAGS += -steps-max-intervals 120
 
 ifeq ($(UDP_TEST_1080P),1)
 EXTRA_FLAGS += -D UDP_TEST_1080P
@@ -75,8 +86,17 @@ CXX_NO_OPT := 1
 EXTRA_FLAGS += -I $(TEST_DIR)/bdpi -I $(abspath ../sw) -I $(abspath ../dep/BlueSY/src) -I $(abspath ../dep/CImg)
 EXTRA_FLAGS += -Xc++ -std=c++23 -D cimg_use_png
 
-# BlueLib has no include guard and is pulled in by BlueAXI.mk, so it is left out here
-include $(filter-out $(CURDIR)/libraries/bluelib/%,$(wildcard $(CURDIR)/libraries/*/*.mk))
+# Technology cells and Xilinx primitives (bluetech), first on the path so their packages win over any
+# older copies. BlueJ, bluemipi and bluei2c find it through libraries/bluetech.
+TECH := xilinx/series7
+include $(CURDIR)/libraries/bluetech/BlueTech.mk
+
+# BlueLib has no include guard and is pulled in by BlueAXI.mk, bluetech is included above
+include $(filter-out $(CURDIR)/libraries/bluelib/% $(CURDIR)/libraries/bluetech/%,$(wildcard $(CURDIR)/libraries/*/*.mk))
+
+# Transitional: BlueJ still imports BSCANE2 and BUFGCE from bluexlnx. Last on the path, so bluetech's
+# packages of the same name win. Remove once BlueJ imports bluetech.
+EXTRA_BSV_LIBS += $(abspath ../dep/bluexlnx/src)
 
 # BSC builds C objects next to their sources, so compile copies inside the build directory.
 # This keeps the tree clean and lets several test builds run in parallel.
@@ -95,6 +115,10 @@ $(CSRC_DIR)/%.cpp: $(TEST_DIR)/bdpi/%.cpp
 
 # The simulator runs in the build directory and loads ROM images from there.
 $(BUILDDIR)/%.mem: $(ROM_DIR)/%.mem
+	@mkdir -p $(dir $@)
+	@cp $< $@
+
+$(BUILDDIR)/%.hex: $(ROM_DIR)/%.hex
 	@mkdir -p $(dir $@)
 	@cp $< $@
 

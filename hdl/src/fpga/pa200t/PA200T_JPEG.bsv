@@ -9,10 +9,11 @@ import Axi4LiteRegSlice :: *;
 import BlueAddrMap :: *;
 import BlueAXI :: *;
 import BlueJ :: *;
-import BlueXLNX :: *;
+import BlueXilinx :: *;
 
 import JpegTestSystem :: *;
 import PA200T_JTAG :: *;
+import PA200T_Pads :: *;
 import PA200T_PLL :: *;
 import PA200T_Pins :: *;
 
@@ -68,7 +69,7 @@ endmodule
 (* no_default_clock *)
 module [Module] mkPA200T_JPEG_Top#(Clock tck, Clock clk_p, Clock clk_n)(PA200T_JPEG_ifc);
     //the receive pad needs a top-level clock for its method, the board clock pin is used for bookkeeping only
-    PadIn_ifc            i_rx   <- mkPadIn(clk_p);
+    PadIn_ifc#(1)        i_rx   <- pad_in_async(clk_p);
     PA200T_JPEG_Core_ifc i_core <- wrap_diff_clk(mkPA200T_JPEG_Clocks(tck, i_rx.i), clk_p, clk_n);
 
     method tms  = i_core.tms;

@@ -8,7 +8,7 @@ import Axi4LiteAddrMap :: *;
 import Axi4LiteRegSlice :: *;
 import BlueAddrMap :: *;
 import BlueJ :: *;
-import BlueXLNX :: *;
+import BlueXilinx :: *;
 import AXI4_Slave :: *;
 
 import JpegUdpSystem :: *;
