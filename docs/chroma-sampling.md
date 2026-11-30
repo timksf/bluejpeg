@@ -33,10 +33,10 @@ Out-of-context, routed, 1920 maximum width, main clock 200 MHz and DCT clock 25 
 
 | Top | `sampling` | Slice LUTs | of which memory | Flip-flops | BRAM tiles | DSP48E1 | Setup slack |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `mkBlueJPEGTop_1920_12` | `SAMPLING_444` | 5,550 | 906 | 4,323 | 25 | 11 | +0.185 ns |
-| `mkBlueJPEGTop_1920_12_422_in` | `SAMPLING_422_IN` | 5,498 | 902 | 4,240 | 17 | 11 | +0.019 ns |
-| `mkBlueJPEGTop_1920_12_422` | `SAMPLING_422` | 5,548 | 902 | 4,316 | 17 | 11 | +0.059 ns |
-| `mkBlueJPEGTop_1920_12_runtime` | `SAMPLING_RUNTIME` | 5,836 | 938 | 4,508 | 25 | 11 | +0.076 ns |
+| `mkBlueJPEGTop_1920_12` | `SAMPLING_444` | 5,595 | 908 | 4,345 | 25 | 11 | +0.068 ns |
+| `mkBlueJPEGTop_1920_12_422_in` | `SAMPLING_422_IN` | 5,529 | 904 | 4,261 | 17 | 11 | +0.214 ns |
+| `mkBlueJPEGTop_1920_12_422` | `SAMPLING_422` | 5,547 | 904 | 4,337 | 17 | 11 | +0.203 ns |
+| `mkBlueJPEGTop_1920_12_runtime` | `SAMPLING_RUNTIME` | 5,776 | 932 | 4,524 | 25 | 11 | +0.138 ns |
 
 ```sh
 make -C hdl bitstream SYNTH=ooc TOP_MODULE=mkBlueJPEGTop_1920_12_422     # or _422_in, _runtime
@@ -49,7 +49,7 @@ Simulation, 1920 × 1080, non-stalling sink, DCT at one eighth of the main clock
 | Sampling | Frame cycles (`PERF5`) | Pixels per cycle | Share of the limit |
 | --- | ---: | ---: | ---: |
 | 4:4:4 | 6,236,760 | 0.33248 | 99.74 % of 1/3 |
-| 4:2:2, any of the three modes | 4,163,161 | 0.49808 | 99.62 % of 1/2 |
+| 4:2:2, any of the three modes | 4,163,169 | 0.49808 | 99.62 % of 1/2 |
 
 ## Tests
 

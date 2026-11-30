@@ -67,7 +67,7 @@ typedef struct {
     numeric type pixel_width
 );
 
-typedef enum { S_IDLE, S_CONFIGURE, S_START, S_RUNNING, S_FLUSH, S_DONE } FrameState_t deriving(Bits, Eq, FShow);
+typedef enum { S_IDLE, S_START, S_RUNNING, S_FLUSH } FrameState_t deriving(Bits, Eq, FShow);
 
 //data unit in the MCU: position, last of the MCU, luma, component (0 Y, 1 Cb, 2 Cr)
 typedef struct {
@@ -172,20 +172,11 @@ module [Module] mkBlueJPEG#(BlueJPEGCfg_t#(
                                    endcase;
     FIFO#(UInt#(8)) f_du_pixels <- mkFIFO;
 
-    DUProc_ifc#(pixel_bits)    i_du_proc <- mkDUProc_Opt(du_proc_cfg);
+    DUProc_ifc#(pixel_bits)    i_du_proc <- mkDUProc_Opt(du_proc_cfg, i_tables.quant_scaled);
     RLE_ifc#(dct_bits)         i_rle     <- mkRLE();
-    HuffEncoder_ifc#(dct_bits) i_huff    <- mkHuffEncoder();
+    HuffEncoder_ifc#(dct_bits) i_huff    <- mkHuffEncoder(i_tables.code_dc, i_tables.code_ac);
     JPEGBitstream_ifc          i_stuffer <- mkJPEGBitstream(False);
-    JPEGFramewriter_ifc        i_fwriter <- mkJPEGFramewriter(cfg.en_chroma);
-
-    //table client <-> server connections
-
-    mkConnection(i_du_proc.qtable,    i_tables.quant_scaled);
-    mkConnection(i_huff.huff_dc,      i_tables.huff_code_dc_server);
-    mkConnection(i_huff.huff_ac,      i_tables.huff_code_ac_server);
-    mkConnection(i_fwriter.quant_raw, i_tables.quant_raw);
-    mkConnection(i_fwriter.huff_bits, i_tables.huff_bits_server);
-    mkConnection(i_fwriter.huff_val,  i_tables.huff_val_server);
+    JPEGFramewriter_ifc        i_fwriter <- mkJPEGFramewriter(cfg.en_chroma, i_tables.quant_raw, i_tables.huff_bits, i_tables.huff_val);
 
     //data path wiring
 
@@ -196,6 +187,7 @@ module [Module] mkBlueJPEG#(BlueJPEGCfg_t#(
     mkConnection(i_du_proc.data.response, i_rle.data.request);
     mkConnection(i_rle.data.response,     i_huff.data.request);
     mkConnection(i_huff.data.response,    i_stuffer.data.request);
+    mkConnection(i_stuffer.data.response, i_fwriter.scan_data);
 
     //control state
 
@@ -240,21 +232,6 @@ module [Module] mkBlueJPEG#(BlueJPEGCfg_t#(
         pw_pixel_in.send;
         let pkg <- i_axis_rd.pkg.get();
         i_source.pixel.put(pkg.data);
-    endrule
-
-    //scan data bridge: stuffer -> framewriter
-
-    //the stuffer only holds bytes inside a frame and the framewriter queues them, so the bridge needs no state guard
-    //scan_done can rise while the stuffer still holds output bytes, so the bridge drains them before the end marker
-    (* descending_urgency = "r_scan_bridge, r_scan_end" *)
-    rule r_scan_bridge;
-        let b <- i_stuffer.data.response.get();
-        i_fwriter.scan_data.put(tagged Valid b);
-    endrule
-
-    rule r_scan_end (rg_state == S_FLUSH && i_stuffer.scan_done());
-        i_fwriter.scan_data.put(tagged Invalid);
-        rg_state <= S_DONE;
     endrule
 
     //framewriter output -> AXI output
@@ -315,7 +292,10 @@ module [Module] mkBlueJPEG#(BlueJPEGCfg_t#(
             PixType_t pt = rg_du.luma ? Luma : Chroma;
 
             i_du_proc.du_mode.put(pt);
-            i_rle.du_comp.put(rg_du.comp);
+            i_rle.du_meta.put(RLEDUMeta_t {
+                comp:    rg_du.comp,
+                is_last: is_last
+            });
             i_huff.du_meta.put(HuffDUMeta_t { mode: pt, is_last: is_last });
         end
 
@@ -364,7 +344,7 @@ module [Module] mkBlueJPEG#(BlueJPEGCfg_t#(
         Bit#(16) mcu_cols = next_422 ? width >> 4 : width >> 3;
         Bit#(16) mcu_rows = height >> 3;
 
-        rg_state        <= cfg_valid ? S_CONFIGURE : S_IDLE;
+        rg_state        <= cfg_valid ? S_START : S_IDLE;
         rg_mcu_x_last   <= mcu_cols - 1;
         rg_mcu_y_last   <= mcu_rows - 1;
         rg_mcu_x        <= 0;
@@ -384,29 +364,19 @@ module [Module] mkBlueJPEG#(BlueJPEGCfg_t#(
     endrule
 
     //start one cycle after configuration so submodules observe their new registers
-    (* fire_when_enabled, no_implicit_conditions *)
-    rule r_configure (rg_state == S_CONFIGURE);
-        //reset DC predictors and scan state before accepting frame pixels
-        i_rle.rewind();
-        i_huff.rewind();
-        i_stuffer.rewind();
-        i_csrs.internal.perf_rst();
-        rg_state <= S_START;
-    endrule
-
-    //keep guarded start handshakes out of the rewind distribution path
     rule r_begin (rg_state == S_START);
         i_source.start();
         i_fwriter.start();
         rg_state <= S_RUNNING;
     endrule
 
-    //frame phases: configure and running, then flush (last DU in the pipeline) and done (framewriter tail)
+    //frame phases: start, running, then flush (last DU in the pipeline and the framewriter tail)
     (* fire_when_enabled, no_implicit_conditions *)
     rule r_perf;
+        if(rg_state == S_START) i_csrs.internal.perf_rst();
         if(rg_state == S_RUNNING) i_csrs.internal.perf_cycles.tick();
         if(rg_state == S_RUNNING && !pw_pixel_in) i_csrs.internal.perf_idle.tick();
-        if(rg_state == S_FLUSH || rg_state == S_DONE) i_csrs.internal.perf_flush.tick();
+        if(rg_state == S_FLUSH) i_csrs.internal.perf_flush.tick();
         if(rg_state != S_IDLE) i_csrs.internal.perf_frame.tick();
         if(!rg_booted) i_csrs.internal.perf_boot.tick();
     endrule
@@ -417,7 +387,7 @@ module [Module] mkBlueJPEG#(BlueJPEGCfg_t#(
 
     //done handling
 
-    rule r_done (rg_state == S_DONE && i_fwriter.done());
+    rule r_done (rg_state == S_FLUSH && i_fwriter.done());
         i_source.stop();
         i_csrs.internal.finish();
         rg_state <= S_IDLE;

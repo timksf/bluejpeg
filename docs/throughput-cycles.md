@@ -43,13 +43,13 @@ The dispatcher reserves one entry in each of three metadata queues per data unit
 | Queue | Token | Width | Depth | Released |
 | --- | --- | ---: | ---: | --- |
 | `Quantize.mkQuantize_RT.f_mode` | Luma or chroma table | 1 bit | 8 | After the last table request of the data unit |
-| `RLE.mkRLE.f_comp` | Y, Cb or Cr DC predictor | 2 bits | 8 | After the last coefficient of the data unit |
+| `RLE.mkRLE.f_meta` | Y, Cb or Cr DC predictor and last data unit flag | 3 bits | 8 | After the last coefficient of the data unit |
 | `HuffEncoder.mkHuffEncoder.f_meta` | Table selection and last data unit flag | 2 bits | 8 | After the final symbol of the data unit |
 
 Queue depth limits the data units in flight. At 64 cycles per data unit, eight entries cover 512
 cycles of latency. Four entries give 99.75 % with the DCT on the main clock but 72.6 % with the DCT at
 one eighth, where the dispatcher waits 96 cycles after every four data units (0.242 pixels per
-cycle). Eight entries restore full rate in both cases for 20 bits of storage. The depth is sized for
+cycle). Eight entries restore full rate in both cases. The depth is sized for
 the tested clock ratios, other ratios may need more.
 
 ## Effect of the output path

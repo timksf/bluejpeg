@@ -26,16 +26,12 @@ typedef struct {
 
 interface HuffEncoder_ifc#(numeric type bits);
     interface Put#(HuffDUMeta_t) du_meta;
-    method Action rewind();
-
-    //combinational table read clients, connected to TableStorage
-    interface Client#(HuffCodeDCIdx_t, HuffTableEntry_t) huff_dc;
-    interface Client#(HuffCodeACIdx_t, HuffTableEntry_t) huff_ac;
 
     interface Server#(RLETag_t#(bits), HuffCode_t) data;
 endinterface
 
-module mkHuffEncoder(HuffEncoder_ifc#(bits))
+//code_dc and code_ac read the code tables
+module mkHuffEncoder#(function HuffTableEntry_t code_dc(HuffCodeDCIdx_t idx), function HuffTableEntry_t code_ac(HuffCodeACIdx_t idx))(HuffEncoder_ifc#(bits))
     provisos(
         Add#(1, a__, bits), //bits >= 1
         Add#(b__, bits, 32), //bits <= 32 (for zeroExtend to Bit#(32))
@@ -60,15 +56,11 @@ module mkHuffEncoder(HuffEncoder_ifc#(bits))
     FIFO#(HuffDUMeta_t) f_meta       <- mkSizedFIFO(8);
     Reg#(Bit#(6))       rg_coeff_idx <- mkReg(0);
 
-    //rewind only pulses, r_rewind owns the reset and the processing rules stand still in that cycle
-    PulseWire pw_rewind <- mkPulseWire;
-    Bool      advance    = f_out.notFull && !pw_rewind;
+    Bool advance = f_out.notFull;
 
     //registered table addresses split symbol generation from LUTRAM lookup
-    Reg#(HuffCodeDCIdx_t)   rg_dc_req <- mkReg(HuffCodeDCIdx_t { pt: Luma, idx: 0 });
-    Wire#(HuffTableEntry_t) w_dc_resp <- mkDWire(?);
-    Reg#(HuffCodeACIdx_t)   rg_ac_req <- mkReg(HuffCodeACIdx_t { pt: Luma, idx: 0 });
-    Wire#(HuffTableEntry_t) w_ac_resp <- mkDWire(?);
+    Reg#(HuffCodeDCIdx_t) rg_dc_req <- mkRegU;
+    Reg#(HuffCodeACIdx_t) rg_ac_req <- mkRegU;
 
     //calculate magnitude (number of significant bits) of a signed value
     //this is equivalent to floor(log2(abs(val))) + 1 for val != 0
@@ -172,7 +164,7 @@ module mkHuffEncoder(HuffEncoder_ifc#(bits))
 
     (* fire_when_enabled, no_implicit_conditions *)
     rule r_lookup (advance);
-        rg_entry <= rg_pending.is_dc ? w_dc_resp : w_ac_resp;
+        rg_entry <= rg_pending.is_dc ? code_dc(rg_dc_req) : code_ac(rg_ac_req);
         rg_emit  <= rg_pending;
     endrule
 
@@ -196,21 +188,7 @@ module mkHuffEncoder(HuffEncoder_ifc#(bits))
         f_out.enq(out);
     endrule
 
-    (* fire_when_enabled, no_implicit_conditions *)
-    rule r_rewind (pw_rewind);
-        rg_coeff_idx <= 0;
-        f_meta.clear;
-        f_in.clear;
-        writeVReg(rg_valid, replicate(False));
-        f_out.clear;
-    endrule
-
-    method rewind = pw_rewind.send;
-
     interface du_meta = toPut(f_meta);
-
-    interface huff_dc = toGPClient(rg_dc_req, asReg(w_dc_resp));
-    interface huff_ac = toGPClient(rg_ac_req, asReg(w_ac_resp));
 
     interface data = toGPServer(f_in, f_out);
 

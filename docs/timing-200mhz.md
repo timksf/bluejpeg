@@ -62,14 +62,13 @@ In the final report the frame writer has +0.050 ns slack, the crossing from the 
   the zero classification before its variable-rate symbol logic.
 - Code generation registers each code-length count before comparing it with the symbol counter, and
   per-table HUFFVAL reads are registered before the destination table is selected.
-- CSR requests are registered before decoding. The rewind distribution at frame start is a separate
-  control step ahead of the guarded tiler and frame writer start handshakes, which adds one cycle per
-  frame, and the frame writer compares against a precomputed last HUFFVAL index instead of
-  subtracting from the total for every symbol.
-
-Apart from the start handshake of the frame writer, which reached into the rewind and reset logic of
-other modules, and the combinational table interfaces, the critical paths were contained within
-single modules.
+- CSR requests are registered before decoding.
+- Nothing is rewound at frame start. The RLE clears its DC predictors at the last data unit of a frame
+  and the bitstream writer ends every scan with an end marker, so each stage is back in its start state
+  when a frame has passed. The rewind used to gate the rules of the RLE, the Huffman encoder and the
+  bitstream writer with the frame state.
+- The frame writer issues one item per byte and registers it ahead of the table lookup. The lookup used
+  to run from the byte counter through the tables into the output.
 
 ## Reproducing
 

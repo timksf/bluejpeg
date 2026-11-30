@@ -45,20 +45,25 @@ module [Module] mkTestRLE(TestHandler_ifc);
 
     Reg#(Vector#(64, Int#(DPw))) rg_block_in <- mkRegU;
 
+    //two frames, the predictors restart after the first
+    Bool frame_end = rg_counter == 18 || rg_counter == 39;
+
     Stmt test_seq = seq
         action
             let ptr <- rle_model_create();
             rg_ref_ptr <= ptr;
         endaction
 
-        dut.rewind();
         rle_model_rewind(rg_ref_ptr);
 
         while(rg_counter < 40) seq
             action
                 //alternate between comp 0 (Y) and comp 1 (Cb) to verify independent DPCM tracking
                 Bit#(2) comp = (rg_counter % 2 == 0) ? 0 : 1;
-                dut.du_comp.put(comp);
+                dut.du_meta.put(RLEDUMeta_t {
+                    comp:    comp,
+                    is_last: frame_end
+                });
                 rle_model_set_mode(rg_ref_ptr, (comp == 0) ? 0 : 1);
             endaction
 
@@ -132,6 +137,7 @@ module [Module] mkTestRLE(TestHandler_ifc);
                 endseq
             endpar
 
+            if(frame_end) rle_model_rewind(rg_ref_ptr);
             rg_counter <= rg_counter + 1;
         endseq
 

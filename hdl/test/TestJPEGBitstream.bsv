@@ -104,6 +104,7 @@ module mkTestJPEGBitstreamMode#(Bool buffer_in, Bool backpressure)(TestHandler_i
     Reg#(UInt#(6))  rg_received <- mkReg(0);
     Reg#(UInt#(16)) rg_cycles   <- mkReg(0);
     Reg#(Bool)      rg_active   <- mkReg(False);
+    Reg#(Bool)      rg_ended    <- mkReg(False);
 
     //stalls are stimulus only: neither the sender nor the checker assumes a response latency
     //the watchdog turns a missing byte/done into a failure
@@ -113,7 +114,7 @@ module mkTestJPEGBitstreamMode#(Bool buffer_in, Bool backpressure)(TestHandler_i
 
     rule r_watchdog (rg_active && rg_cycles == 10000);
         $display("ERROR: JPEGBitstream buffer_in=%0d backpressure=%0d case=%0d: timeout, sent=%0d received=%0d done=%0d",
-                 buffer_in, backpressure, rg_case, rg_sent, rg_received, i_dut.scan_done);
+                 buffer_in, backpressure, rg_case, rg_sent, rg_received, rg_ended);
         $finish(1);
     endrule
 
@@ -124,33 +125,32 @@ module mkTestJPEGBitstreamMode#(Bool buffer_in, Bool backpressure)(TestHandler_i
 
     //hold off initially to fill queues, then accept only one cycle in eight
     rule r_check (rg_active && (!backpressure || (rg_cycles >= 40 && rg_cycles % 8 == 0)));
-        let actual  <- i_dut.data.response.get();
-        let example = test_case(rg_case);
+        let response <- i_dut.data.response.get();
+        let example   = test_case(rg_case);
+        let actual    = fromMaybe(?, response);
+        Bool is_end   = !isValid(response);
         UInt#(9) shift_bits = zeroExtend(example.byte_count - 1 - rg_received) * 8;
         Bit#(8)  expected   = truncate(example.bytes >> shift_bits);
-        if(rg_received >= example.byte_count || actual != expected) begin
+        if(rg_ended || is_end != (rg_received == example.byte_count) || (!is_end && actual != expected)) begin
             $display("ERROR: JPEGBitstream buffer_in=%0d backpressure=%0d case=%0d byte=%0d: got=%02h expected=%02h (expected count=%0d)",
                      buffer_in, backpressure, rg_case, rg_received, actual, expected, example.byte_count);
             $finish(1);
         end
-        rg_received <= rg_received + 1;
+        if(is_end) rg_ended    <= True;
+        else       rg_received <= rg_received + 1;
     endrule
 
     Stmt test_seq = seq
         rg_case <= 0;
         while(rg_case < 9) seq
-            i_dut.rewind();
             action
-                if(i_dut.scan_done) begin
-                    $display("ERROR: JPEGBitstream: rewind did not clear scan_done");
-                    $finish(1);
-                end
                 rg_sent <= 0;
+                rg_ended <= False;
                 rg_received <= 0;
                 rg_cycles <= 0;
                 rg_active <= True;
             endaction
-            await(rg_sent == test_case(rg_case).word_count && rg_received == test_case(rg_case).byte_count && i_dut.scan_done);
+            await(rg_sent == test_case(rg_case).word_count && rg_ended);
             //keep consuming after completion to catch unexpected trailing bytes
             //this is a quiet observation window, not a DUT latency assertion
             delay(64);

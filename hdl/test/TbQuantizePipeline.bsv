@@ -37,19 +37,13 @@ function Int#(12) table_value(QuantTableIdx_t index);
 endfunction
 
 module mkTbQuantizePipeline(TestHandler_ifc);
-    NumProxy_t#(12) scale = ?;
-    Quant_ifc#(15) i_dut <- mkQuantize_RT(scale, False);
+    Quant_ifc#(15) i_dut <- mkQuantize_RT(table_value, False);
 
     Reg#(UInt#(9))  rg_sent     <- mkReg(0);
     Reg#(UInt#(9))  rg_received <- mkReg(0);
     Reg#(UInt#(3))  rg_modes    <- mkReg(0);
     Reg#(UInt#(16)) rg_cycle    <- mkReg(0);
     Reg#(Bool)      rg_active   <- mkReg(False);
-
-    rule r_table;
-        let index <- i_dut.qtable.request.get;
-        i_dut.qtable.response.put(signExtend(table_value(index)));
-    endrule
 
     rule r_tick (rg_active);
         rg_cycle <= rg_cycle + 1;
