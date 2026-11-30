@@ -6,6 +6,7 @@ import GetPut :: *;
 import StmtFSM :: *;
 import AXI4_Lite_Master :: *;
 import AXI4_Stream :: *;
+import Axi4Lite :: *;
 import BlueCSRCore :: *;
 import BlueCSRTb :: *;
 import EthernetTypes :: *;
@@ -61,10 +62,10 @@ module [Module] mkCamJpegSystemTest#(CamJpegSystem_ifc i_dut)(TestHandler_ifc);
     let                          i_jpeg_acc <- mkBlueCSRTbAccessorAXI4Lite(defs_jpeg, i_jpeg_rd, i_jpeg_wr);
     let                          i_sys_acc  <- mkBlueCSRTbAccessorAXI4Lite(defs_sys, i_sys_rd, i_sys_wr);
 
-    mkConnection(i_dut.s_jpeg_rd, i_jpeg_rd.fab);
-    mkConnection(i_dut.s_jpeg_wr, i_jpeg_wr.fab);
-    mkConnection(i_dut.s_sys_rd,  i_sys_rd.fab);
-    mkConnection(i_dut.s_sys_wr,  i_sys_wr.fab);
+    mkConnection(i_dut.jpeg_csr.rd, i_jpeg_rd.fab);
+    mkConnection(i_dut.jpeg_csr.wr, i_jpeg_wr.fab);
+    mkConnection(i_dut.csr.rd,      i_sys_rd.fab);
+    mkConnection(i_dut.csr.wr,      i_sys_wr.fab);
 
     Integer width  = valueOf(CamTestWidth);
     Integer height = valueOf(CamTestHeight);

@@ -3,14 +3,13 @@ package PA200T_CAM_JPEG;
 import Clocks :: *;
 import Connectable :: *;
 import DefaultValue :: *;
-import GetPut :: *;
-import AXI4_Stream :: *;
 import Axi4Lite :: *;
 import Axi4LiteAddrMap :: *;
 import Axi4LiteRegSlice :: *;
 import BlueAddrMap :: *;
 import BlueJ :: *;
 import BlueXilinx :: *;
+import TechCells :: *;
 
 import BlueJPEG :: *;
 import BlueJPEGClockCrossing :: *;
@@ -19,31 +18,27 @@ import PA200T_CAM_ETH :: *;
 import PA200T_CAM_PLL :: *;
 import PA200T_CAM_Sensor :: *;
 import PA200T_JTAG :: *;
-import PA200T_Pads :: *;
 
 (* always_enabled *)
 interface PA200T_CAM_JPEG_ifc;
-    (* prefix = "" *)
-    method Action tms((* port = "TMS" *) Bit#(1) t);
-    (* prefix = "" *)
-    method Action tdi((* port = "TDI" *) Bit#(1) t);
-    (* prefix = "", result = "TDO" *)
-    method Bit#(1) tdo;
-    (* result = "LED" *)
-    method Bit#(2) leds;
-    (* result = "mdio_phy_rstn" *)
-    method Bit#(1) phy_rstn;
-    (* result = "mdio_mdc" *)
-    method Bit#(1) mdc;
-    (* prefix = "mdio_mdio" *)
-    interface Inout#(Bit#(1)) mdio;
-    (* prefix = "rgmii" *)
-    interface PA200T_CAM_RGMII_ifc rgmii;
-    (* prefix = "mipi" *)
-    interface PA200T_MIPI_ifc mipi;
+    (* prefix = "" *)                 method    Action               tms((* port = "TMS" *) Bit#(1) t);
+    (* prefix = "" *)                 method    Action               tdi((* port = "TDI" *) Bit#(1) t);
+    (* prefix = "", result = "TDO" *) method    Bit#(1)              tdo;
+    (* result = "LED" *)              method    Bit#(2)              leds;
+    (* result = "mdio_phy_rstn" *)    method    Bit#(1)              phy_rstn;
+    (* result = "mdio_mdc" *)         method    Bit#(1)              mdc;
+    (* prefix = "mdio_mdio" *)        interface Inout#(Bit#(1))      mdio;
+    (* prefix = "rgmii" *)            interface PA200T_CAM_RGMII_ifc rgmii;
+    (* prefix = "mipi" *)             interface PA200T_MIPI_ifc      mipi;
 endinterface
 
-module [AddrMapCtx_t#(32, Axi4LiteSlaveFab_ifc#(32, 32))] pa200t_cam_addr_map#(Axi4LiteSlaveFab_ifc#(32, 32) sys, Axi4LiteSlaveFab_ifc#(32, 32) mdio, Axi4LiteSlaveFab_ifc#(32, 32) eth, Axi4LiteSlaveFab_ifc#(32, 32) jpeg, Axi4LiteSlaveFab_ifc#(32, 32) cam)(Empty);
+module [AddrMapCtx_t#(32, Axi4LiteSlaveFab_ifc#(32, 32))] pa200t_cam_addr_map#(
+        Axi4LiteSlaveFab_ifc#(32, 32) sys,
+        Axi4LiteSlaveFab_ifc#(32, 32) mdio,
+        Axi4LiteSlaveFab_ifc#(32, 32) eth,
+        Axi4LiteSlaveFab_ifc#(32, 32) jpeg,
+        Axi4LiteSlaveFab_ifc#(32, 32) cam
+    )(Empty);
     addr_map_def("PA200T camera JPEG UDP AXI4-Lite");
     addr_map_target('h0000, 'h1000, "SYS",  sys);
     addr_map_target('h1000, 'h1000, "MDIO", mdio);
@@ -96,30 +91,20 @@ module [Module] mkPA200T_CAM_JPEG#(Clock tck, Reset rst_jtag, Clock rgmii_rxc, C
     mkConnection(i_sys.tx_header,  i_eth.tx_header);
     mkConnection(i_sys.tx_payload, i_eth.tx_payload);
 
-    //the endpoint's receive direction is not used, datagrams are dropped
-    rule r_rx_header;
-        let header <- i_eth.rx_header.get;
-    endrule
-
-    (* fire_when_enabled, no_implicit_conditions *)
-    rule r_rx_payload;
-        i_eth.rx_payload.ptready(True);
-    endrule
-
     //JTAG-to-AXI master -> address-decoded register bus
     Axi4LiteBusCfg_t cfg_bus = defaultValue;
     cfg_bus.upstream_cut = axi4_lite_slice_request;
     cfg_bus.local_addr   = True;
 
-    AddrMapCollected_t#(5, Axi4LiteSlaveFab_ifc#(32, 32), Empty) addr_map <- collect_addr_map(pa200t_cam_addr_map(axi4_lite_slave_fab(i_sys.s_sys_rd, i_sys.s_sys_wr), axi4_lite_slave_fab(i_mdio.s_rd, i_mdio.s_wr), axi4_lite_slave_fab(i_eth.s_rd, i_eth.s_wr), axi4_lite_slave_fab(i_sys.s_jpeg_rd, i_sys.s_jpeg_wr), i_cam.csr));
+    AddrMapCollected_t#(5, Axi4LiteSlaveFab_ifc#(32, 32), Empty) addr_map <- collect_addr_map(pa200t_cam_addr_map(i_sys.csr, i_mdio.csr, i_eth.csr, i_sys.jpeg_csr, i_cam.csr));
     AddrMapBus_ifc#(5, Axi4LiteSlaveFab_ifc#(32, 32), Empty)     i_bus    <- mkAddrMapBus(cfg_bus, addr_map);
 
     messageM(doc_addr_map(addr_map).text);
     mkConnection(axi4_lite_master_fab(i_jtag.device_ifc.m_axil_rd, i_jtag.device_ifc.m_axil_wr), i_bus.up);
 
-    ReadOnly#(Bit#(2)) i_leds     <- pad_out({ pack(i_cam.irq), pack(i_sys.frame_toggle) });
-    ReadOnly#(Bit#(1)) i_phy_rstn <- pad_out(pack(i_mdio.phy_rstn));
-    ReadOnly#(Bit#(1)) i_mdc      <- pad_out(i_mdio.mdc);
+    ReadOnly#(Bit#(2)) i_leds     <- out_buf({ pack(i_cam.irq), pack(i_sys.frame_toggle) });
+    ReadOnly#(Bit#(1)) i_phy_rstn <- out_buf(pack(i_mdio.phy_rstn));
+    ReadOnly#(Bit#(1)) i_mdc      <- out_buf(i_mdio.mdc);
 
     method tms      = i_jtag.tms;
     method tdi      = i_jtag.tdi;
@@ -127,6 +112,7 @@ module [Module] mkPA200T_CAM_JPEG#(Clock tck, Reset rst_jtag, Clock rgmii_rxc, C
     method leds     = i_leds;
     method phy_rstn = i_phy_rstn;
     method mdc      = i_mdc;
+
     interface mdio  = i_mdio.mdio;
     interface rgmii = i_eth.rgmii;
     interface mipi  = i_cam.mipi;

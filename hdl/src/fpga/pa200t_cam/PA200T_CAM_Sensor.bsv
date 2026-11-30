@@ -14,22 +14,18 @@ import BlueI2C :: *;
 import BlueMipi :: *;
 import BlueXilinx :: *;
 import DphyRx7 :: *;
-import clk_out :: *;
-
-import PA200T_Pads :: *;
+import TechCells :: *;
 
 typedef 2 CamLanes;
 
-(* always_ready *)
+(* always_enabled *)
 interface PA200T_MIPI_ifc;
-    (* always_enabled, prefix = "" *)
-    method Action data_hs((* port = "data_hs_p" *) Bit#(2) p, (* port = "data_hs_n" *) Bit#(2) n);
-    (* always_enabled, prefix = "" *)
-    method Action lp((* port = "clk_lp_p" *) Bit#(1) clk_p, (* port = "clk_lp_n" *) Bit#(1) clk_n, (* port = "data_lp_p" *) Bit#(2) data_p, (* port = "data_lp_n" *) Bit#(2) data_n);
-    method Bit#(1) cam_clk;
-    method Bit#(1) cam_reset_n;
-    interface Inout#(Bit#(1)) cam_i2c_scl;
-    interface Inout#(Bit#(1)) cam_i2c_sda;
+    (* prefix = "" *)   method    Action          data_hs((* port = "data_hs_p" *) Bit#(2) p, (* port = "data_hs_n" *) Bit#(2) n);
+    (* prefix = "" *)   method    Action          lp((* port = "clk_lp_p" *) Bit#(1) clk_p, (* port = "clk_lp_n" *) Bit#(1) clk_n, (* port = "data_lp_p" *) Bit#(2) data_p, (* port = "data_lp_n" *) Bit#(2) data_n);
+                        method    Bit#(1)         cam_clk;
+                        method    Bit#(1)         cam_reset_n;
+                        interface Inout#(Bit#(1)) cam_i2c_scl;
+                        interface Inout#(Bit#(1)) cam_i2c_sda;
 endinterface
 
 interface CamSensorRegs_ifc;
@@ -80,16 +76,16 @@ module [BlueCSRCtx_t#(32, 32)] cam_sensor_regs#(DphyFrontEnd_ifc#(CamLanes) phy,
 endmodule
 
 interface PA200T_CAM_Sensor_ifc;
+    method Bool                                          irq;
     interface PA200T_MIPI_ifc                            mipi;
     interface Axi4LiteSlaveFab_ifc#(32, 32)              csr;
     interface AXI4_Stream_Wr_Fab#(TMul#(CamLanes, 8), 1) axis;     //YUYV video, one pixel of two bytes per beat
-    method Bool                                          irq;
 endinterface
 
 //runs on the 125 MHz system clock, clk_mclk is forwarded to the sensor and clk_lp_pad is a top-level clock for the LP pads
 module [Module] mkPA200T_CAM_Sensor#(Clock clk_mipi_p, Clock clk_mipi_n, Clock clk_mclk, Clock clk_lp_pad)(PA200T_CAM_Sensor_ifc);
     DphyRx7_ifc#(CamLanes) i_phy <- mkDphyRx7(clk_mipi_p, clk_mipi_n);
-    PadIn_ifc#(6)          i_lp  <- pad_in(clk_lp_pad);
+    InPad_ifc#(6)          i_lp  <- in_pad(clk_lp_pad);
 
     //the request is registered before the decode, the map is too wide to decode in one 125 MHz cycle
     BlueCSRAccess_ifc#(32, 32, 0, CamSensorRegs_ifc) i_csrs <- create_blue_csr(cam_sensor_regs(i_phy.fe, i_lp.i), True);
@@ -98,11 +94,11 @@ module [Module] mkPA200T_CAM_Sensor#(Clock clk_mipi_p, Clock clk_mipi_n, Clock c
 
     IOBUF_ifc          i_scl     <- iobuf(defaultValue);
     IOBUF_ifc          i_sda     <- iobuf(defaultValue);
-    ReadOnly#(Bit#(1)) i_reset_n <- pad_out(pack(regs.sensor_reset_n));
+    ReadOnly#(Bit#(1)) i_reset_n <- out_buf(pack(regs.sensor_reset_n));
 
     //MCLK forwarded through an ODDR
     ReadOnly#(Bit#(1)) i_mclk_q  <- clk_out(clk_mclk, clocked_by clk_mclk, reset_by noReset);
-    ReadOnly#(Bit#(1)) i_mclk    <- pad_out(i_mclk_q, clocked_by clk_mclk, reset_by noReset);
+    ReadOnly#(Bit#(1)) i_mclk    <- out_buf(i_mclk_q);
 
     //open drain: a line is pulled low while its out is 0
     (* fire_when_enabled, no_implicit_conditions *)
@@ -113,6 +109,8 @@ module [Module] mkPA200T_CAM_Sensor#(Clock clk_mipi_p, Clock clk_mipi_n, Clock c
         i_sda.oe(~regs.i2c.sda_out);
         regs.i2c.lines(i_scl.i, i_sda.i);
     endrule
+
+    method irq = regs.irq;
 
     interface PA200T_MIPI_ifc mipi;
         method Action data_hs(p, n);
@@ -131,7 +129,6 @@ module [Module] mkPA200T_CAM_Sensor#(Clock clk_mipi_p, Clock clk_mipi_n, Clock c
 
     interface csr  = axi4_lite_slave_fab(i_axi.s_rd, i_axi.s_wr);
     interface axis = regs.axis;
-    method irq     = regs.irq;
 endmodule
 
 endpackage

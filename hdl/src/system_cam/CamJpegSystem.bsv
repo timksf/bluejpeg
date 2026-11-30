@@ -3,8 +3,8 @@ package CamJpegSystem;
 import Connectable :: *;
 import FIFOF :: *;
 import GetPut :: *;
-import AXI4_Lite_Slave :: *;
 import AXI4_Stream :: *;
+import Axi4Lite :: *;
 import BlueCSRAXI4LiteAdapter :: *;
 import BlueCSRCore :: *;
 import EthernetTypes :: *;
@@ -22,14 +22,12 @@ typedef enum { GATE_IDLE, GATE_PASS, GATE_FILL } CamGate_t deriving(Bits, Eq, FS
 YC_t cam_fill_pixel = YC_t { y: 16, c: 128 };
 
 interface CamJpegSystem_ifc;
-    interface AXI4_Stream_Rd_Fab#(16, 1)      s_cam;           //YUYV from the two-lane receiver, one pixel per beat
-    interface AXI4_Lite_Slave_Rd_Fab#(32, 32) s_jpeg_rd;
-    interface AXI4_Lite_Slave_Wr_Fab#(32, 32) s_jpeg_wr;
-    interface AXI4_Lite_Slave_Rd_Fab#(32, 32) s_sys_rd;
-    interface AXI4_Lite_Slave_Wr_Fab#(32, 32) s_sys_wr;
-    interface Get#(UdpTxRequest)              tx_header;
-    interface EthernetStreamSource_ifc        tx_payload;
-    method Bool                               frame_toggle;    //toggles with every frame sent
+    method Bool                             frame_toggle;    //toggles with every frame sent
+    interface AXI4_Stream_Rd_Fab#(16, 1)    s_cam;           //YUYV from the two-lane receiver, one pixel per beat
+    interface Axi4LiteSlaveFab_ifc#(32, 32) csr;             //CamJpegRegs
+    interface Axi4LiteSlaveFab_ifc#(32, 32) jpeg_csr;        //encoder registers
+    interface Get#(UdpTxRequest)            tx_header;
+    interface EthernetStreamSource_ifc      tx_payload;
 endinterface
 
 //encoder settings of the camera system, max_w is the widest frame it takes
@@ -185,14 +183,13 @@ module [Module] mkCamJpegSystem#(BlueJPEG_ifc i_enc)(CamJpegSystem_ifc);
         regs.status(rg_state == GATE_PASS, rg_state == GATE_FILL, i_enc.busy);
     endrule
 
+    method frame_toggle = rg_toggle;
+
     interface s_cam      = i_cam.fab;
-    interface s_jpeg_rd  = i_enc.s_axi_cfg_rd;
-    interface s_jpeg_wr  = i_enc.s_axi_cfg_wr;
-    interface s_sys_rd   = i_axi.s_rd;
-    interface s_sys_wr   = i_axi.s_wr;
+    interface csr        = axi4_lite_slave_fab(i_axi.s_rd, i_axi.s_wr);
+    interface jpeg_csr   = axi4_lite_slave_fab(i_enc.s_axi_cfg_rd, i_enc.s_axi_cfg_wr);
     interface tx_header  = i_packetizer.tx_header;
     interface tx_payload = i_packetizer.tx_payload;
-    method frame_toggle  = rg_toggle;
 endmodule
 
 endpackage

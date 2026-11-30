@@ -10,33 +10,26 @@ import BlueAddrMap :: *;
 import BlueAXI :: *;
 import BlueJ :: *;
 import BlueXilinx :: *;
+import TechCells :: *;
 
 import JpegTestSystem :: *;
 import PA200T_JTAG :: *;
-import PA200T_Pads :: *;
 import PA200T_PLL :: *;
-import PA200T_Pins :: *;
 
 (* always_enabled *)
 interface PA200T_JPEG_ifc;
     //JTAG TAP on the header pins, the bus master for all registers
-    (* prefix = "" *)
-    method Action tms((* port = "TMS" *) Bit#(1) t);
-    (* prefix = "" *)
-    method Action tdi((* port = "TDI" *) Bit#(1) t);
-    (* prefix = "", result = "TDO" *)
-    method Bit#(1) tdo;
+    (* prefix = "" *)                 method Action  tms((* port = "TMS" *) Bit#(1) t);
+    (* prefix = "" *)                 method Action  tdi((* port = "TDI" *) Bit#(1) t);
+    (* prefix = "", result = "TDO" *) method Bit#(1) tdo;
 
     //pins driven from the PLL domains leave through null crossings and carry no clock
     //LED[0]: encoder interrupt, LED[1]: JTAG LED control register
-    (* result = "LED" *)
-    method Bit#(2) leds;
+    (* result = "LED" *)              method Bit#(2) leds;
 
     //USB-UART, JPEG output
-    (* prefix = "uart" *)
-    method Action rx((* port = "rx" *) Bit#(1) value);
-    (* result = "uart_tx" *)
-    method Bit#(1) tx;
+    (* prefix = "uart" *)             method Action  rx((* port = "rx" *) Bit#(1) value);
+    (* result = "uart_tx" *)          method Bit#(1) tx;
 endinterface
 
 //board logic below the clock and pad wrapper, the receive pad lives in the top
@@ -69,7 +62,7 @@ endmodule
 (* no_default_clock *)
 module [Module] mkPA200T_JPEG_Top#(Clock tck, Clock clk_p, Clock clk_n)(PA200T_JPEG_ifc);
     //the receive pad needs a top-level clock for its method, the board clock pin is used for bookkeeping only
-    PadIn_ifc#(1)        i_rx   <- pad_in_async(clk_p);
+    InPad_ifc#(1)        i_rx   <- in_pad(clk_p);
     PA200T_JPEG_Core_ifc i_core <- wrap_diff_clk(mkPA200T_JPEG_Clocks(tck, i_rx.i), clk_p, clk_n);
 
     method tms  = i_core.tms;

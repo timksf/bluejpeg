@@ -6,10 +6,6 @@ import BlueJPEGRegs :: *;
 import EncoderUtil :: *;
 
 interface CamJpegRegs_ifc;
-    interface ReadOnly#(Bool)      enable;
-    interface ReadOnly#(Bool)      single;
-    interface ReadOnly#(UInt#(16)) width;
-    interface ReadOnly#(UInt#(16)) height;
     method Action                  clear_single;
     method Action                  status(Bool passing, Bool filling, Bool encoding);
     method Action                  perf_rst;
@@ -19,6 +15,10 @@ interface CamJpegRegs_ifc;
     method Action                  frame_bad;
     method Action                  frame_sent;
     method Action                  period(Bit#(32) value);
+    interface ReadOnly#(Bool)      enable;
+    interface ReadOnly#(Bool)      single;
+    interface ReadOnly#(UInt#(16)) width;
+    interface ReadOnly#(UInt#(16)) height;
     interface PerfCounter_ifc      in_stalls;
     interface PerfCounter_ifc      packets;
 endinterface

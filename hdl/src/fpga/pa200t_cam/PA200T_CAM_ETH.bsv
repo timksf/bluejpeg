@@ -4,17 +4,17 @@ import Clocks :: *;
 import Connectable :: *;
 import DefaultValue :: *;
 import GetPut :: *;
-import AXI4_Lite_Slave :: *;
+import AXI4_Stream :: *;
+import Axi4Lite :: *;
 import BlueXilinx :: *;
 import BlueEthernet :: *;
 
 (* always_ready, always_enabled *)
 interface PA200T_CAM_MDIO_ifc;
-    method Bool                               phy_rstn;
-    method Bit#(1)                            mdc;
-    interface Inout#(Bit#(1))                 mdio;
-    interface AXI4_Lite_Slave_Rd_Fab#(32, 32) s_rd;
-    interface AXI4_Lite_Slave_Wr_Fab#(32, 32) s_wr;
+    method Bool                             phy_rstn;
+    method Bit#(1)                          mdc;
+    interface Inout#(Bit#(1))               mdio;
+    interface Axi4LiteSlaveFab_ifc#(32, 32) csr;
 endinterface
 
 module [Module] mkPA200T_CAM_MDIO(PA200T_CAM_MDIO_ifc);
@@ -30,30 +30,27 @@ module [Module] mkPA200T_CAM_MDIO(PA200T_CAM_MDIO_ifc);
 
     method phy_rstn = i_mdio.phy_reset_n;
     method mdc      = i_mdio.pins.mdc;
-    interface mdio  = i_io.io;
-    interface s_rd  = i_mdio.s_rd;
-    interface s_wr  = i_mdio.s_wr;
+
+    interface mdio = i_io.io;
+    interface csr  = axi4_lite_slave_fab(i_mdio.s_rd, i_mdio.s_wr);
 endmodule
 
 (* always_ready, always_enabled *)
 interface PA200T_CAM_RGMII_ifc;
-    method Bit#(1) txc;
-    method Bit#(4) txd;
-    method Bit#(1) tx_ctl;
-    (* prefix = "" *)
-    method Action rx((* port = "rxd" *) Bit#(4) rxd, (* port = "rx_ctl" *) Bit#(1) rx_ctl);
+                      method Bit#(1) txc;
+                      method Bit#(4) txd;
+                      method Bit#(1) tx_ctl;
+    (* prefix = "" *) method Action  rx((* port = "rxd" *) Bit#(4) rxd, (* port = "rx_ctl" *) Bit#(1) rx_ctl);
 endinterface
 
 interface PA200T_CAM_ETH_ifc;
-    interface PA200T_CAM_RGMII_ifc            rgmii;
-    interface AXI4_Lite_Slave_Rd_Fab#(32, 32) s_rd;
-    interface AXI4_Lite_Slave_Wr_Fab#(32, 32) s_wr;
-    interface Put#(UdpTxRequest)              tx_header;
-    interface EthernetStreamSink_ifc          tx_payload;
-    interface Get#(UdpRxHeader)               rx_header;
-    interface EthernetStreamSource_ifc        rx_payload;
+    interface PA200T_CAM_RGMII_ifc          rgmii;
+    interface Axi4LiteSlaveFab_ifc#(32, 32) csr;
+    interface Put#(UdpTxRequest)            tx_header;
+    interface EthernetStreamSink_ifc        tx_payload;
 endinterface
 
+//transmit only, received datagrams are dropped
 module [Module] mkPA200T_CAM_ETH#(Clock clk_125, Clock clk_125_90, Reset rst_125, Clock rgmii_rxc, Clock clk_200, Reset rst_200)(PA200T_CAM_ETH_ifc);
     UdpParameters cfg_udp = defaultValue;
     cfg_udp.checksum_payload_fifo_depth = 2048;
@@ -70,6 +67,15 @@ module [Module] mkPA200T_CAM_ETH#(Clock clk_125, Clock clk_125_90, Reset rst_125
         i_eth.mdio.mdio_i(1);
     endrule
 
+    rule r_rx_header;
+        let header <- i_eth.rx_header.get;
+    endrule
+
+    (* fire_when_enabled, no_implicit_conditions *)
+    rule r_rx_payload;
+        i_eth.rx_payload.ptready(True);
+    endrule
+
     interface PA200T_CAM_RGMII_ifc rgmii;
         method txc    = i_txc;
         method txd    = i_eth.pins.tx_data;
@@ -81,12 +87,9 @@ module [Module] mkPA200T_CAM_ETH#(Clock clk_125, Clock clk_125_90, Reset rst_125
         endmethod
     endinterface
 
-    interface s_rd       = i_eth.s_rd;
-    interface s_wr       = i_eth.s_wr;
+    interface csr        = axi4_lite_slave_fab(i_eth.s_rd, i_eth.s_wr);
     interface tx_header  = i_eth.tx_header;
     interface tx_payload = i_eth.tx_payload;
-    interface rx_header  = i_eth.rx_header;
-    interface rx_payload = i_eth.rx_payload;
 endmodule
 
 endpackage
