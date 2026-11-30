@@ -15,10 +15,10 @@ set_clock_groups -asynchronous \
     -group [get_clocks -quiet jtag_tck] \
     -group [get_clocks -quiet -include_generated_clocks mipi_hs]
 
-# Split-clock variant: the encoder bridge between 125 and 200 MHz. The clocks are related, so the Gray pointers
+# The encoder bridge between 125 and 200 MHz. The clocks are related, so the Gray pointers
 # and status synchronizers get explicit bounds instead of the worst-case edge pair.
 set encoder_fifos [get_cells -quiet -hier -filter {NAME =~ *i_encoder_cdc_f_* && REF_NAME =~ SyncFIFO*}]
-if {[llength $encoder_fifos] && [llength $encoder_fifos] != 8} { error "Expected eight encoder bridge channels" }
+if {[llength $encoder_fifos] != 8} { error "Expected eight encoder bridge channels" }
 foreach fifo $encoder_fifos {
     set sync_regs [get_cells -quiet -hier -filter "NAME =~ ${fifo}/dSyncReg1_reg* || NAME =~ ${fifo}/dEnqPtr_reg* || NAME =~ ${fifo}/sSyncReg1_reg* || NAME =~ ${fifo}/sDeqPtr_reg*"]
     if {![llength $sync_regs]} { error "Missing FIFO synchronizers in $fifo" }
@@ -45,7 +45,7 @@ foreach fifo $encoder_fifos {
 
 set status_syncs [get_cells -quiet -hier -filter {REF_NAME =~ SyncBit* && (NAME =~ *i_encoder_cdc_i_busy || NAME =~ *i_encoder_cdc_i_irq)}]
 #the interrupt synchronizer is removed when the top leaves the encoder interrupt unused
-if {[llength $encoder_fifos] && ([llength $status_syncs] < 1 || [llength $status_syncs] > 2)} { error "Expected one or two encoder status synchronizers, found: $status_syncs" }
+if {[llength $status_syncs] < 1 || [llength $status_syncs] > 2} { error "Expected one or two encoder status synchronizers, found: $status_syncs" }
 foreach sync $status_syncs {
     set regs [get_cells -quiet -hier -filter "NAME =~ ${sync}/dSyncReg*"]
     set_property ASYNC_REG TRUE $regs

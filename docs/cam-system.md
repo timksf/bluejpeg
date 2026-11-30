@@ -38,36 +38,22 @@ Tried on the board and not used, both need 1.5 times the lane rate of YUV422.
   0.54 to 0.63 times as much within pixel pairs (2k, 2k + 1) as across them, Y 0.94 times. That is consistent with
   chroma from a 4:2:2 source but no proof, the capture passed an RGB to YCbCr conversion in the FPGA
 
-## Build variants
+## Clocks
 
-| Top | Make options | Widest frame | Encoder | DCT | Pixel rate limit |
-| --- | --- | ---: | --- | --- | --- |
-| `mkPA200T_CAM_JPEG_Top` | `SYSTEM=cam` | 640 | 125 MHz system clock | 25 MHz | 62.5 Mpixel/s |
-| `mkPA200T_CAM_JPEG_Top1080` | `SYSTEM=cam TOP_MODULE=mkPA200T_CAM_JPEG_Top1080` | 1920 | 200 MHz behind a clock crossing | 25 MHz | 100 Mpixel/s |
+| Clock | Frequency | Contents |
+| --- | ---: | --- |
+| Byte clock | lane rate / 8 | Receiver up to its first FIFO, from the sensor |
+| System | 125 MHz | Receiver control side, gate, packetizer, RGMII endpoint, SCCB, JTAG register bus |
+| Encoder | 200 MHz | `mkBlueJPEG` behind `mkBlueJPEGClockCrossing`, frames up to 1920 pixels wide |
+| DCT | 25 MHz | DCT behind gearboxes to the encoder clock |
 
-At 1080p30 the 125 MHz encoder has enough cycles per frame but not per line. With HTS 2500 and VTS 1120 the sensor
-sends a line every 30.00 µs and puts the rest of the frame time into the blanking. The encoder needs 30.72 µs per line
-(3,840 cycles) and falls 26 lines behind by the last strip, more than the tiler and the receiver FIFO hold. It takes a
-clock of at least 128 MHz, buffering for the missing lines, or a sensor timing with longer lines and less blanking.
+At 1080p30 (667 Mb/s per lane) the sensor sends 64 Mpixel/s over its active lines and 83 Mpixel/s in bursts. The encoder
+takes 100 Mpixel/s in 4:2:2, so it needs neither the blanking nor a FIFO to keep up. At 125 MHz, 62.5 Mpixel/s, every
+frame of this timing overflowed the receiver FIFO.
 
-Sensor timings measured on 2026-11-30 with a trial image, the VGA top with a 1920 pixel wide encoder at 125 MHz. MCLK
-and the encoder clock come from one PLL, so the rates do not drift against each other.
-
-| VTS | HTS | Frame rate | Result |
-| ---: | ---: | ---: | --- |
-| 1120 | 2500 | 29.76 fps | every frame bad, the receiver FIFO drops 66 entries per frame |
-| 1092 | 2564 | 29.76 fps | 1091 lines per frame and CRC errors from the sensor |
-| 1093, 1094 | 2561, 2559 | 29.78 fps | no errors counted, but the sensor's colors are wrong |
-| 1096 | 2560 | 29.70 fps | correct color bars, no errors in 4 s |
-| 1100 | 2566 | 29.52 fps | all 1,772 frames received in 60 s, every color bar frame decoded identically, input never stalled |
-
-The color errors show in no counter, so check the color bars after a timing change. The camera image was too dark to
-judge exposure and color with these timings.
-
-The board top builds the encoder and hands it to `mkCamJpegSystem`, which takes any `BlueJPEG_ifc`. The VGA top
-keeps the tiler line buffers at 640 pixels, which shortens the build and leaves more timing margin. The system
-clock (125 MHz) runs the RGMII endpoint, the receiver's control side, SCCB, the gate, the packetizer and the JTAG
-register bus. MCLK is a PLL output forwarded through an ODDR.
+The sensor runs with HTS 2500 and VTS 1120. With HTS near 2560, VTS 1096 and 1100 gave correct color bars, 1093 and 1094
+wrong colors that no counter showed, and 1092 lost lines. Check the color bars after a timing change.
+MCLK is a PLL output forwarded through an ODDR.
 
 The encoder's `start_frame` is ready while the encoder is idle and holds the request until the tables are ready,
 so `busy` rises in the cycle after the call and callers need no retry.
@@ -76,7 +62,7 @@ so `busy` rises in the cycle after the call and callers need no retry.
 
 | Base | Size | Target |
 | --- | --- | --- |
-| `0x0000` | `0x1000` | SYS, the system registers in `CamJpegRegs.bsv` (module ID 4, version 1) |
+| `0x0000` | `0x1000` | SYS, the system registers in `CamJpegRegs.bsv` (module ID 4, version 2) |
 | `0x1000` | `0x1000` | MDIO controller |
 | `0x2000` | `0x1000` | ETH, the UDP/IP endpoint registers |
 | `0x4000` | `0x2000` | JPEG, the encoder registers in [`registers.md`](registers.md) (module ID 1) |
@@ -91,6 +77,7 @@ so `busy` rises in the cycle after the call and callers need no retry.
 | `0x10` to `0x1c` | FRENC, FRSKIP, FRBAD, FRSENT | Encoded, skipped and bad frames, frames whose last packet was sent |
 | `0x20` | PERIOD | Cycles between the last two encoded frame starts |
 | `0x24`, `0x28` | INSTL, PKTS | Cycles of the last frame with a pixel waiting for the encoder, UDP packets of the last frame |
+| `0x2c` | FRIN | Frame starts that reached the gate, FRENC + FRSKIP while enabled |
 
 Camera frame and line counts come from the receiver (`RX_AXIS_FRAMES`, `RX_AXIS_FRAME_LINES` and its frame checks
 against `RX_EXPECT`), JPEG bytes and encoding cycles from the encoder's `PERF2` and `PERF5`.
@@ -102,13 +89,13 @@ Run from the repository root inside `nix develop ./nix`.
 ```sh
 make -C hdl sim RUN_TEST=TestCamJpegSystem        # YUYV camera model -> system -> UDP model
 make -C hdl sim RUN_TEST=TestCamJpegSystemAsync   # the same with the encoder behind the clock crossing
-make -C hdl bitstream SYSTEM=cam                  # VGA
-make -C hdl bitstream SYSTEM=cam TOP_MODULE=mkPA200T_CAM_JPEG_Top1080
+make -C hdl bitstream SYSTEM=cam
 ```
 
 `TestCamJpegSystem` sends the 192 × 192 test image as YUYV payload. It checks that frames are not encoded while
 disabled, that back-to-back frames are encoded or skipped with every encoded frame byte-identical to the C++
-reference in 4:2:2, that a frame with a short line is completed and counted as bad, and `SINGLE`.
+reference in 4:2:2, that a frame with a short line or cut short by the next frame start is completed and counted as bad, that every frame
+start is counted, and `SINGLE`.
 
 ## Running on the board
 
@@ -141,16 +128,17 @@ prints frame rate, frame size and incomplete frames once per second, `--save-eve
 
 ## Results
 
-PA200T, Vivado 2025.2, VGA bitstream (`mkPA200T_CAM_JPEG_Top`), 2026-11-30. 12,658 LUTs, 12,605 registers, 20.5 BRAM
-tiles, setup slack +0.403 ns (RGMII input pins, +0.478 ns for the next path), hold slack +0.020 ns.
+PA200T, Vivado 2025.2, 2026-11-30. 13,373 LUTs, 14,089 registers, 31 BRAM tiles, setup slack +0.024 ns (gearbox from the
+DCT into the quantizer), hold slack +0.019 ns.
 
 | Mode | Frame rate | Encoded | Skipped | Bad |
 | --- | ---: | ---: | ---: | ---: |
-| 640 × 480 YUV422, 111 Mb/s | 29.78 fps | 297 in 10 s | 0 | 0 |
+| 640 × 480, 111 Mb/s | 29.78 fps | 1,192 in 40 s | 0 | 0 |
+| 1920 × 1080, 667 Mb/s | 29.76 fps | 1,786 in 60 s | 0 | 0 |
 
-The host received all 404 frames of the run, about 12 KB each with the color bars. The receiver counted no CRC, ECC
-or frame check errors and no drops, with `RX_EXPECT` at 480 lines of 1280 bytes. The color bars decode to the same
-RGB values as with the 4:4:4 encoder before.
+Half of each run was color bars and half the camera image. The host received and decoded every frame, all color bar
+frames of a run were identical and showed the expected colors. The receiver counted no CRC, ECC or frame check errors
+and no drops, and the encoder input never stalled.
 
-`mkPA200T_CAM_JPEG_Top1080` compiles and the sensor mode in `hdl/test/host/cam/ov5640_modes.tcl` ran with the 4:4:4
-encoder earlier. Neither was run on the board with the 4:2:2 encoder.
+The sensor reduces saturation as its gain rises, also for the color bars. Compare bars at the same gain
+(`0x350a`, `0x350b`), Cb of the yellow bar went from 1 at gain 1 to 47 at the maximum.

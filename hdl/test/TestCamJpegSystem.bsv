@@ -30,7 +30,8 @@ String cam_input_image = `ASSETS_DIR + "/sample_192x192.bmp";
  * Camera JPEG system with a modeled YUYV camera and UDP sink. The camera sends the test image in 4:2:2 with the pair
  * averages of Cb and Cr, the reference is the C++ encoder in 4:2:2 on the same image. Checks: frames while disabled
  * are not encoded, back-to-back frames are encoded or skipped and every encoded frame matches the reference, a
- * frame with a short line is completed and counted as bad, SINGLE.
+ * frame with a short line or cut short by the next frame start is completed and counted as bad, SINGLE, and every
+ * frame start is counted once.
  */
 module [Module] mkTestCamJpegSystem(TestHandler_ifc);
     Clock                          clk       <- exposeCurrentClock;
@@ -88,7 +89,8 @@ module [Module] mkCamJpegSystemTest#(CamJpegSystem_ifc i_dut)(TestHandler_ifc);
     Reg#(UInt#(32)) rg_src_y     <- mkReg(0);
     Reg#(UInt#(32)) rg_src_n     <- mkReg(0);
     Reg#(UInt#(32)) rg_src_count <- mkReg(0);
-    Reg#(UInt#(32)) rg_short     <- mkReg('hffffffff);    //line sent two pixels short
+    Reg#(UInt#(32)) rg_short     <- mkReg('hffffffff);             //line sent two pixels short
+    Reg#(UInt#(32)) rg_lines     <- mkReg(fromInteger(height));    //lines of the first frame
 
     //receiver
     Reg#(UInt#(32)) rg_rx_count  <- mkReg(0);
@@ -159,7 +161,7 @@ module [Module] mkCamJpegSystemTest#(CamJpegSystem_ifc i_dut)(TestHandler_ifc);
     //rg_src_count frames with short blanking, the camera does not wait for the system
     Stmt send_frames = seq
         for(rg_src_n <= 0; rg_src_n < rg_src_count; rg_src_n <= rg_src_n + 1) seq
-            for(rg_src_y <= 0; rg_src_y < fromInteger(height); rg_src_y <= rg_src_y + 1) seq
+            for(rg_src_y <= 0; rg_src_y < (rg_src_n == 0 ? rg_lines : fromInteger(height)); rg_src_y <= rg_src_y + 1) seq
                 for(rg_src_x <= 0; rg_src_x < fromInteger(width) - (rg_src_y == rg_short ? 2 : 0); rg_src_x <= rg_src_x + 1) action
                     let  p    <- camera_pixel(rg_src_y, rg_src_x);
                     Bool last = rg_src_x + 1 == fromInteger(width) - (rg_src_y == rg_short ? 2 : 0);
@@ -279,6 +281,15 @@ module [Module] mkCamJpegSystemTest#(CamJpegSystem_ifc i_dut)(TestHandler_ifc);
         read_reg("STS");
         while(rg_rsp[2:0] != 0) read_reg("STS");
 
+        //the second frame starts early, it ends the first and is skipped
+        rg_lines     <= 100;
+        rg_src_count <= 2;
+        i_source.start;
+        await(i_source.done);
+        rg_lines <= fromInteger(height);
+        read_reg("STS");
+        while(rg_rsp[2:0] != 0) read_reg("STS");
+
         //SINGLE takes the first of two frames
         write_reg("CTRL", 'h02);
         rg_src_count <= 2;
@@ -293,10 +304,13 @@ module [Module] mkCamJpegSystemTest#(CamJpegSystem_ifc i_dut)(TestHandler_ifc);
         read_reg("FRENC");
         check(unpack(rg_rsp) == rg_rx_frames, $format("FRENC %0d, received %0d", rg_rsp, rg_rx_frames));
         read_reg("FRBAD");
-        check(rg_rsp == 1 && rg_rx_other == 1, $format("FRBAD %0d, other frames %0d", rg_rsp, rg_rx_other));
+        check(rg_rsp == 2 && rg_rx_other == 2, $format("FRBAD %0d, other frames %0d", rg_rsp, rg_rx_other));
         read_reg("FRSKIP");
         $display("FRSKIP %0d", rg_rsp);
-        check(rg_rsp != 0 && rg_rx_frames + unpack(rg_rsp) == 6, $format("FRSKIP %0d with %0d frames", rg_rsp, rg_rx_frames));
+        check(rg_rsp != 0 && rg_rx_frames + unpack(rg_rsp) == 8, $format("FRSKIP %0d with %0d frames", rg_rsp, rg_rx_frames));
+        //one frame while disabled, the second one after SINGLE
+        read_reg("FRIN");
+        check(rg_rsp == 10, $format("FRIN %0d", rg_rsp));
         read_reg("CTRL");
         check(rg_rsp[1] == 0, $format("SINGLE not cleared"));
         read_reg("PERIOD"); $display("PERIOD %0d", rg_rsp);

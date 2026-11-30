@@ -3,6 +3,7 @@
 set cam_tap   pa200t.tap
 set cam_instr 0x3
 set cam_hz    125000000
+set cam_enc_hz 200000000
 
 proc cam_bus_rd {address} {
     global cam_tap cam_instr
@@ -17,7 +18,7 @@ proc cam_bus_wr {address value} {
 #system registers (CamJpegRegs.bsv)
 proc cam_sys_reg {name} {
     set offsets {MIV 0x00 CTRL 0x04 STS 0x08 FRMSZ 0x0c FRENC 0x10 FRSKIP 0x14 FRBAD 0x18 FRSENT 0x1c PERIOD 0x20
-                 INSTL 0x24 PKTS 0x28}
+                 INSTL 0x24 PKTS 0x28 FRIN 0x2c}
     return [dict get $offsets $name]
 }
 proc cam_sys_rd {name} { return [cam_bus_rd [cam_sys_reg $name]] }
@@ -126,11 +127,10 @@ proc cam_jpeg_setup {{width 640} {height 480}} {
 proc cam_stream {enable} { cam_sys_wr CTRL [expr {$enable ? 1 : 0}] }
 proc cam_single {} { cam_sys_wr CTRL 2 }
 
-#encoder cycle counts are in its own clock, cam_enc_hz is 200000000 on the 1080p bitstream
+#encoder cycle counts are in its own clock
 proc cam_report {} {
     global cam_hz cam_enc_hz
-    set enc_hz [expr {[info exists cam_enc_hz] ? $cam_enc_hz : $cam_hz}]
-    foreach name {STS FRMSZ FRENC FRSKIP FRBAD FRSENT PERIOD INSTL PKTS} {
+    foreach name {STS FRMSZ FRIN FRENC FRSKIP FRBAD FRSENT PERIOD INSTL PKTS} {
         set v($name) [cam_sys_rd $name]
         echo [format "%-8s %u" $name $v($name)]
     }
@@ -138,7 +138,7 @@ proc cam_report {} {
         echo [format "frame period %.3f ms, %.2f fps" [expr {1000.0 * $v(PERIOD) / $cam_hz}] [expr {double($cam_hz) / $v(PERIOD)}]]
     }
     #the encoder counts from the current frame's start
-    echo [format "JPEG %u bytes, %.3f ms since the frame start" [cam_jpeg_rd 0x38] [expr {1000.0 * [cam_jpeg_rd 0x44] / $enc_hz}]]
+    echo [format "JPEG %u bytes, %.3f ms since the frame start" [cam_jpeg_rd 0x38] [expr {1000.0 * [cam_jpeg_rd 0x44] / $cam_enc_hz}]]
     foreach {offset name} {0x18 BYTE_CLK_KHZ 0x88 AXIS_FRAMES 0x90 AXIS_FRAME_LINES 0x6c CRC_ERRORS 0x64 ECC_ERRORS 0x4c OVERFLOWS 0x7c AXIS_DROPS 0x78 FRAME_ERRORS} {
         echo [format "RX %-16s %u" $name [rx_rd $offset]]
     }

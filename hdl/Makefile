@@ -5,7 +5,7 @@
 #   make csr_docs                               regenerate docs/registers.md from the encoder register map
 #   make bitstream                              PA200T bitstream via BSVTools vivado_tcl (src/fpga/pa200t/script/synth.tcl)
 #   make bitstream SYNTH=ooc TOP_MODULE=mkBlueJPEGTop_1920_12   out-of-context synthesis of a core variant (src/synth)
-#   make bitstream SYSTEM=cam                   PA200T camera -> JPEG -> UDP design, VGA (src/fpga/pa200t_cam)
+#   make bitstream SYSTEM=cam                   PA200T camera -> JPEG -> UDP design (src/fpga/pa200t_cam)
 
 ifeq ($(SYSTEM),udp)
 UDP_MEMORY      ?= mig
@@ -20,11 +20,10 @@ PROJECT_NAME     := BlueJPEG_PA200T_UDP
 SCRIPT           := $(CURDIR)/src/fpga/pa200t_udp/script/synth.tcl
 endif
 
-# camera system: VGA by default, TOP_MODULE=mkPA200T_CAM_JPEG_Top1080 takes 1920 pixel lines with the encoder at 200 MHz
 ifeq ($(SYSTEM),cam)
 MAIN_MODULE      := fpga/pa200t_cam/PA200T_CAM_JPEG
 TOP_MODULE       ?= mkPA200T_CAM_JPEG_Top
-PROJECT_NAME     := BlueJPEG_PA200T_CAM$(if $(filter mkPA200T_CAM_JPEG_Top1080,$(TOP_MODULE)),_1080)
+PROJECT_NAME     := BlueJPEG_PA200T_CAM
 SCRIPT           := $(CURDIR)/src/fpga/pa200t_cam/script/synth.tcl
 endif
 

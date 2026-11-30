@@ -104,6 +104,15 @@ module [Module] mkCamJpegSystem#(BlueJPEG_ifc i_enc)(CamJpegSystem_ifc);
         endaction
     endfunction
 
+    //every frame start is counted as it leaves the input, the ones not encoded as skipped
+    function Action drop_pixel();
+        action
+            f_pixels.deq;
+            if(sof) regs.frame_in;
+            if(sof && wanted) regs.frame_skip;
+        endaction
+    endfunction
+
     //start_frame is ready while the encoder is not busy, so take and start agree
     rule r_start (rg_state == GATE_IDLE && take);
         f_pixels.deq;
@@ -111,13 +120,13 @@ module [Module] mkCamJpegSystem#(BlueJPEG_ifc i_enc)(CamJpegSystem_ifc);
         pass(pixel);
         rg_state <= GATE_PASS;
         pw_start.send;
+        regs.frame_in;
         regs.frame_enc;
         if(regs.single) regs.clear_single;
     endrule
 
     rule r_drop (rg_state == GATE_IDLE && !take);
-        f_pixels.deq;
-        if(sof && wanted) regs.frame_skip;
+        drop_pixel;
     endrule
 
     rule r_pass (rg_state == GATE_PASS && !sof);
@@ -128,7 +137,7 @@ module [Module] mkCamJpegSystem#(BlueJPEG_ifc i_enc)(CamJpegSystem_ifc);
         else if(eol != line_end) rg_state <= GATE_FILL;
     endrule
 
-    //early frame start, drained by r_drain
+    //early frame start, drained and counted by r_drain
     rule r_early_start (rg_state == GATE_PASS && sof);
         regs.frame_bad;
         rg_state <= GATE_FILL;
@@ -140,7 +149,7 @@ module [Module] mkCamJpegSystem#(BlueJPEG_ifc i_enc)(CamJpegSystem_ifc);
     endrule
 
     rule r_drain (rg_state == GATE_FILL);
-        f_pixels.deq;
+        drop_pixel;
     endrule
 
     //statistics

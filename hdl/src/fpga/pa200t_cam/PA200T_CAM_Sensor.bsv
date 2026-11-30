@@ -1,5 +1,6 @@
 package PA200T_CAM_Sensor;
 
+import BuildVector :: *;
 import Clocks :: *;
 import Connectable :: *;
 import DefaultValue :: *;
@@ -49,20 +50,27 @@ module [BlueCSRCtx_t#(32, 32)] cam_sensor_regs#(DphyFrontEnd_ifc#(CamLanes) phy,
                         csr_reg_rc('h00, Bit#(32)'('h4d495049), 0, "ID",      "Identity",   "ASCII MIPI.");
 
     csr_reg_def('h04, "CAM_CTRL", "Sensor controls");
-    let rg_reset_n   <- csr_reg_rw('h04, True,                  0, "RESET_N", "Sensor run", "Zero holds the sensor in reset; MCLK always runs. Out of reset from configuration, so the boot sequence can set it up.");
+    let rg_reset_n   <- csr_reg_rw('h04, True,                  0, "RESET_N", "Sensor run", "Zero holds the sensor in reset, MCLK always runs. Out of reset from configuration, so the boot sequence can set it up.");
 
     //312 cycles per quarter SCL period give 100 kHz at 125 MHz, DELAY ticks of 1 ms
     I2CSeqConfig_t#(16, 8, 9) cfg_seq = I2CSeqConfig_t { rom: tagged Valid "ov5640.hex", writable: True, device: 'h3c, tick_cycles: 125000 };
     I2CPins_ifc               i_i2c   <- csr_block('h80, 'h40, "", i2c_csrs(312, cfg_seq));
 
     //13 taps center the error-free window at 111 Mb/s and work up to 667 Mb/s
-    MipiCsi2RxCfg_t                cfg_rx = MipiCsi2RxCfg_t { lp_filter: 2, ms_cycles: 125000, axis_depth: 2048, taps: 13, stats: True, debug: False };
-    MipiCsi2RxBlock_ifc#(CamLanes) i_rx   <- csr_block('h400, 'h100, "", mipi_csi2_rx(cfg_rx, phy));
+    Csi2RxCfg_t cfg_rx = Csi2RxCfg_t {
+        lp_filter:  2,
+        ms_cycles:  125000,
+        axis_depth: 2048,
+        taps:       13,
+        stats:      True,
+        debug:      False
+    };
+    Csi2RxBlock_ifc#(CamLanes) i_rx <- csr_block('h400, 'h100, "", csi2_rx_block(cfg_rx, phy));
 
     //LP pads {d1_n, d1_p, d0_n, d0_p, clk_n, clk_p}
     (* fire_when_enabled, no_implicit_conditions *)
     rule r_lp_in;
-        i_rx.data.lp({ lp[1], lp[0] }, cons({ lp[3], lp[2] }, cons({ lp[5], lp[4] }, nil)));
+        i_rx.data.lp({ lp[1], lp[0] }, vec({ lp[3], lp[2] }, { lp[5], lp[4] }));
     endrule
 
     method sensor_reset_n = rg_reset_n;

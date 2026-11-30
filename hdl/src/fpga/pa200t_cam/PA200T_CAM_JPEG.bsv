@@ -64,27 +64,14 @@ module [AddrMapCtx_t#(32, Axi4LiteSlaveFab_ifc#(32, 32))] pa200t_cam_addr_map#(A
     addr_map_target('h8000, 'h1000, "CAM",  cam);
 endmodule
 
-//VGA bitstream: frames up to 640 pixels wide, encoder on the 125 MHz system clock, DCT at 25 MHz
+//frames up to 1920 pixels wide, encoder at 200 MHz behind a clock crossing, DCT at 25 MHz
 (* no_default_clock *)
 module [Module] mkPA200T_CAM_JPEG_Top#(Clock tck, Clock clk_p, Clock clk_n, Clock rgmii_rxc, Clock mipi_clk_p, Clock mipi_clk_n)(PA200T_CAM_JPEG_ifc);
-    PA200T_CAM_JPEG_ifc i_top <- mkPA200T_CAM_JPEG_Pins(False, tck, clk_p, clk_n, rgmii_rxc, mipi_clk_p, mipi_clk_n);
+    PA200T_CAM_JPEG_ifc i_top <- mkPA200T_CAM_JPEG_Pins(tck, clk_p, clk_n, rgmii_rxc, mipi_clk_p, mipi_clk_n);
     return i_top;
 endmodule
 
-//1080p bitstream: frames up to 1920 pixels wide, encoder at 200 MHz behind a clock crossing, DCT at 25 MHz
-(* no_default_clock *)
-module [Module] mkPA200T_CAM_JPEG_Top1080#(Clock tck, Clock clk_p, Clock clk_n, Clock rgmii_rxc, Clock mipi_clk_p, Clock mipi_clk_n)(PA200T_CAM_JPEG_ifc);
-    PA200T_CAM_JPEG_ifc i_top <- mkPA200T_CAM_JPEG_Pins(True, tck, clk_p, clk_n, rgmii_rxc, mipi_clk_p, mipi_clk_n);
-    return i_top;
-endmodule
-
-module [Module] mkCamEncoderVga#(PA200T_CAM_PLL_ifc pll)(BlueJPEG_ifc);
-    BlueJPEGCfg_t#(640, 12, 12, 8) cfg       = cam_encoder_cfg(pll.clk_dct, pll.rst_dct);
-    BlueJPEG_ifc                   i_encoder <- mkBlueJPEG(cfg);
-    return i_encoder;
-endmodule
-
-module [Module] mkCamEncoder1080#(PA200T_CAM_PLL_ifc pll)(BlueJPEG_ifc);
+module [Module] mkCamEncoder#(PA200T_CAM_PLL_ifc pll)(BlueJPEG_ifc);
     BlueJPEGCfg_t#(1920, 12, 12, 8) cfg           = cam_encoder_cfg(pll.clk_dct, pll.rst_dct);
     BlueJPEG_ifc                    i_encoder     <- mkBlueJPEG(cfg, clocked_by pll.clk_enc, reset_by pll.rst_enc);
     BlueJPEG_ifc                    i_encoder_cdc <- mkBlueJPEGClockCrossing(pll.clk_enc, pll.rst_enc, i_encoder);
@@ -92,10 +79,10 @@ module [Module] mkCamEncoder1080#(PA200T_CAM_PLL_ifc pll)(BlueJPEG_ifc);
 endmodule
 
 (* no_default_clock, no_default_reset *)
-module [Module] mkPA200T_CAM_JPEG_Pins#(Bool hd, Clock tck, Clock clk_p, Clock clk_n, Clock rgmii_rxc, Clock mipi_clk_p, Clock mipi_clk_n)(PA200T_CAM_JPEG_ifc);
+module [Module] mkPA200T_CAM_JPEG_Pins#(Clock tck, Clock clk_p, Clock clk_n, Clock rgmii_rxc, Clock mipi_clk_p, Clock mipi_clk_n)(PA200T_CAM_JPEG_ifc);
     UdpPadIn_ifc             i_tms  <- mkUdpPadIn(tck);
     UdpPadIn_ifc             i_tdi  <- mkUdpPadIn(tck);
-    PA200T_CAM_JPEG_Core_ifc i_core <- wrap_diff_clk(mkPA200T_CAM_JPEG_Clocks(hd, tck, rgmii_rxc, mipi_clk_p, mipi_clk_n, i_tms.value, i_tdi.value), clk_p, clk_n);
+    PA200T_CAM_JPEG_Core_ifc i_core <- wrap_diff_clk(mkPA200T_CAM_JPEG_Clocks(tck, rgmii_rxc, mipi_clk_p, mipi_clk_n, i_tms.value, i_tdi.value), clk_p, clk_n);
 
     method tms      = i_tms.pad;
     method tdi      = i_tdi.pad;
@@ -109,11 +96,11 @@ module [Module] mkPA200T_CAM_JPEG_Pins#(Bool hd, Clock tck, Clock clk_p, Clock c
 endmodule
 
 //takes the 200 MHz board clock, the board logic runs on the PLL's 125 MHz
-module [Module] mkPA200T_CAM_JPEG_Clocks#(Bool hd, Clock tck, Clock rgmii_rxc, Clock mipi_clk_p, Clock mipi_clk_n, Bit#(1) tms_in, Bit#(1) tdi_in)(PA200T_CAM_JPEG_Core_ifc);
+module [Module] mkPA200T_CAM_JPEG_Clocks#(Clock tck, Clock rgmii_rxc, Clock mipi_clk_p, Clock mipi_clk_n, Bit#(1) tms_in, Bit#(1) tdi_in)(PA200T_CAM_JPEG_Core_ifc);
     Clock                    clk_200  <- exposeCurrentClock;
     PA200T_CAM_PLL_ifc       i_pll    <- mkPA200T_CAM_PLL(clk_200);
     Reset                    rst_jtag <- mkAsyncResetFromCR(2, tck);
-    PA200T_CAM_JPEG_Core_ifc i_core   <- mkPA200T_CAM_JPEG(hd, tck, rst_jtag, tms_in, tdi_in, rgmii_rxc, mipi_clk_p, mipi_clk_n, clk_200, i_pll, clocked_by i_pll.clk_125, reset_by i_pll.rst_125);
+    PA200T_CAM_JPEG_Core_ifc i_core   <- mkPA200T_CAM_JPEG(tck, rst_jtag, tms_in, tdi_in, rgmii_rxc, mipi_clk_p, mipi_clk_n, clk_200, i_pll, clocked_by i_pll.clk_125, reset_by i_pll.rst_125);
     return i_core;
 endmodule
 
@@ -132,14 +119,14 @@ endmodule
  * CAM 0x8000 (sensor reset, SCCB at 0x8080, receiver at 0x8400). The sensor boots from rom/ov5640.hex after
  * configuration. LED0 toggles with every frame sent, LED1 shows the receiver interrupt.
  */
-module [Module] mkPA200T_CAM_JPEG#(Bool hd, Clock tck, Reset rst_jtag, Bit#(1) tms_in, Bit#(1) tdi_in, Clock rgmii_rxc, Clock mipi_clk_p, Clock mipi_clk_n, Clock clk_200, PA200T_CAM_PLL_ifc pll)(PA200T_CAM_JPEG_Core_ifc);
+module [Module] mkPA200T_CAM_JPEG#(Clock tck, Reset rst_jtag, Bit#(1) tms_in, Bit#(1) tdi_in, Clock rgmii_rxc, Clock mipi_clk_p, Clock mipi_clk_n, Clock clk_200, PA200T_CAM_PLL_ifc pll)(PA200T_CAM_JPEG_Core_ifc);
     Clock                                clk_sys <- exposeCurrentClock;
     Reset                                rst_sys <- exposeCurrentReset;
     JTAGSystem_ifc#(PA200T_UDP_JTAG_ifc) i_jtag  <- mkPA200T_UDP_JTAG_NATIVE(clk_sys, rst_sys, clocked_by tck, reset_by rst_jtag);
     PA200T_UDP_ETH_ifc                   i_eth   <- mkPA200T_UDP_ETH(pll.clk_125, pll.clk_125_90, rst_sys, rgmii_rxc, clk_200, pll.rst_200);
     PA200T_UDP_MDIO_ifc                  i_mdio  <- mkPA200T_UDP_MDIO;
     PA200T_CAM_Sensor_ifc                i_cam   <- mkPA200T_CAM_Sensor(mipi_clk_p, mipi_clk_n, pll.clk_mclk, clk_200);
-    BlueJPEG_ifc                         i_enc   <- hd ? mkCamEncoder1080(pll) : mkCamEncoderVga(pll);
+    BlueJPEG_ifc                         i_enc   <- mkCamEncoder(pll);
     CamJpegSystem_ifc                    i_sys   <- mkCamJpegSystem(i_enc);
 
     mkCamTapInputs(tms_in, tdi_in, i_jtag, clocked_by tck, reset_by rst_jtag);

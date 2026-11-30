@@ -9,7 +9,7 @@ interface PA200T_CAM_PLL_ifc;
     interface Clock clk_125_90;    //RGMII TX clock, shifted by 90 degrees
     interface Clock clk_mclk;      //23.8 MHz camera MCLK
     interface Clock clk_dct;       //25 MHz DCT
-    interface Clock clk_enc;       //200 MHz encoder of the split-clock variant
+    interface Clock clk_enc;       //200 MHz encoder
     interface Reset rst_125;
     interface Reset rst_dct;
     interface Reset rst_enc;

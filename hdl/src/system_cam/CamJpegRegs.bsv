@@ -13,6 +13,7 @@ interface CamJpegRegs_ifc;
     method Action                  clear_single;
     method Action                  status(Bool passing, Bool filling, Bool encoding);
     method Action                  perf_rst;
+    method Action                  frame_in;
     method Action                  frame_enc;
     method Action                  frame_skip;
     method Action                  frame_bad;
@@ -32,6 +33,7 @@ endinterface
 module [BlueCSRCtx_t#(32, 32)] cam_jpeg_regs(CamJpegRegs_ifc);
     PulseWire               pw_single_clear <- mkPulseWire;
     PulseWire               pw_perf_rst     <- mkPulseWire;
+    PulseWire               pw_frame_in     <- mkPulseWire;
     PulseWire               pw_frame_enc    <- mkPulseWire;
     PulseWire               pw_frame_skip   <- mkPulseWire;
     PulseWire               pw_frame_bad    <- mkPulseWire;
@@ -44,7 +46,7 @@ module [BlueCSRCtx_t#(32, 32)] cam_jpeg_regs(CamJpegRegs_ifc);
 
     csr_reg_def('h00, "MIV", "Module ID and version");
                             csr_reg_rc(        'h00, Bit#(12)'('h004),    0,                    "MID",    "Module ID",       "Unique module ID.");
-                            csr_reg_rc(        'h00, Bit#(3)'(1),         16,                   "VRS",    "Version",         "Module version.");
+                            csr_reg_rc(        'h00, Bit#(3)'(2),         16,                   "VRS",    "Version",         "Module version.");
 
     csr_reg_def('h04, "CTRL", "Streaming control");
     let rg_enable        <- csr_reg_rw(        'h04, False,               0,                    "EN",     "Enable",          "Encode every camera frame that starts while the encoder is idle.");
@@ -63,7 +65,7 @@ module [BlueCSRCtx_t#(32, 32)] cam_jpeg_regs(CamJpegRegs_ifc);
                             csr_reg_counter_ro('h10, Bit#(32)'(0),        0,  pw_frame_enc,     "COUNT",  "Frames encoded",  "Camera frames passed to the encoder since reset.");
 
     csr_reg_def('h14, "FRSKIP", "Skipped frames");
-                            csr_reg_counter_ro('h14, Bit#(32)'(0),        0,  pw_frame_skip,    "COUNT",  "Frames skipped",  "Frame starts while enabled but the encoder was busy.");
+                            csr_reg_counter_ro('h14, Bit#(32)'(0),        0,  pw_frame_skip,    "COUNT",  "Frames skipped",  "Frame starts while enabled that were not encoded.");
 
     csr_reg_def('h18, "FRBAD", "Bad frames");
                             csr_reg_counter_ro('h18, Bit#(32)'(0),        0,  pw_frame_bad,     "COUNT",  "Bad frames",      "Passed frames with a wrong line length or an early frame start.");
@@ -80,8 +82,12 @@ module [BlueCSRCtx_t#(32, 32)] cam_jpeg_regs(CamJpegRegs_ifc);
     csr_reg_def('h28, "PKTS", "UDP packets");
     let i_packets        <- perf_counter(      'h28,                          pw_perf_rst,      "PKTS",   "UDP packets",     "UDP packets sent since the last frame start.");
 
+    csr_reg_def('h2c, "FRIN", "Camera frame starts");
+                            csr_reg_counter_ro('h2c, Bit#(32)'(0),        0,  pw_frame_in,      "COUNT",  "Frames in",       "Frame starts that reached the gate since reset, FRENC + FRSKIP while enabled.");
+
     method clear_single = pw_single_clear.send;
     method perf_rst     = pw_perf_rst.send;
+    method frame_in     = pw_frame_in.send;
     method frame_enc    = pw_frame_enc.send;
     method frame_skip   = pw_frame_skip.send;
     method frame_bad    = pw_frame_bad.send;

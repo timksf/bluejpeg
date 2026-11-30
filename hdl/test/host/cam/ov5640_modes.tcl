@@ -1,7 +1,7 @@
 # OV5640 modes for the camera JPEG system, source after bluejpeg_cam.tcl.
 #
 # cam_1080p30 switches the sensor to 1920 x 1080 YUV422 at 30 frames/s, cam_mode_1080p also sets the encoder and the
-# frame gate to that size. Run them on the 1080p bitstream (mkPA200T_CAM_JPEG_Top1080).
+# frame gate to that size.
 #
 # Lane rate 667 Mb/s (byte clock 83.3 MHz): 1920 x 16 bits per line need 516 Mb/s per lane at 30 frames/s with
 # HTS 2500 and VTS 1120. Line sync packets stay off (0x4800 = 0x04) and the receiver's LP settle time is 6 cycles,
