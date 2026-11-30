@@ -1,9 +1,10 @@
 # Camera system
 
 OV5640 camera on the PA200T's MIPI connector J4, encoded frame by frame and streamed as JPEG over UDP.
-Board-independent logic is in `hdl/src/system_cam`, the board top with clocks, pins and constraints in
-`hdl/src/fpga/pa200t_cam`. The CSI-2 receiver comes from [bluemipi](https://github.com/timksf/bluemipi), the SCCB
-master and its boot sequencer from [bluei2c](https://github.com/timksf/bluei2c), the Xilinx primitives from
+The [KV260 camera system](cam-kv260.md) uses the same gate and encoder. Board-independent logic is in
+`hdl/src/system_cam`, the board top with clocks, pins and constraints in `hdl/src/fpga/pa200t_cam`. The CSI-2 receiver
+comes from [bluemipi](https://github.com/timksf/bluemipi), the SCCB master and its boot sequencer from
+[bluei2c](https://github.com/timksf/bluei2c), the Xilinx primitives from
 [bluetech](https://github.com/timksf/bluetech).
 
 ![Camera system](../assets/cam-system.drawio.svg)

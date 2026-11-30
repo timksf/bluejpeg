@@ -6,12 +6,22 @@
 #   make bitstream                              PA200T bitstream via BSVTools vivado_tcl (src/fpga/pa200t/script/synth.tcl)
 #   make bitstream SYNTH=ooc TOP_MODULE=mkBlueJPEGTop_1920_12   out-of-context synthesis of a core variant (src/synth)
 #   make bitstream SYSTEM=cam                   PA200T camera -> JPEG -> UDP design (src/fpga/pa200t_cam)
+#   make bitstream SYSTEM=kv260                 KV260 camera -> gray JPEG design (src/fpga/kv260_cam)
 
 ifeq ($(SYSTEM),cam)
 MAIN_MODULE      := fpga/pa200t_cam/PA200T_CAM_JPEG
 TOP_MODULE       ?= mkPA200T_CAM_JPEG_Top
 PROJECT_NAME     := BlueJPEG_PA200T_CAM
 SCRIPT           := $(CURDIR)/src/fpga/pa200t_cam/script/synth.tcl
+endif
+
+ifeq ($(SYSTEM),kv260)
+MAIN_MODULE      := fpga/kv260_cam/KV260_CAM_JPEG
+TOP_MODULE       ?= mkKV260_CAM_JPEG_Top
+PROJECT_NAME     := BlueJPEG_KV260_CAM
+SCRIPT           := $(CURDIR)/src/fpga/kv260_cam/script/synth.tcl
+PART             := xck26-sfvc784-2LV-c
+TECH             := xilinx/ultrascale_plus
 endif
 
 ifeq ($(SYNTH),ooc)
@@ -30,7 +40,7 @@ IGNORE_MODULES   := mkTestbench mkTestsMainTest
 TEST_DIR         := $(CURDIR)/test
 RUN_TEST         ?= TestBlueJPEG
 BSV_TOOLS        ?= $(abspath ../dep/BSVTools)
-PART             := xc7a200tfbg484-2
+PART             ?= xc7a200tfbg484-2
 SCRIPT           ?= $(CURDIR)/src/fpga/pa200t/script/synth.tcl
 
 BUILDDIR ?= build/$(if $(filter VERILOG,$(SIM_TYPE)),$(PROJECT_NAME),$(RUN_TEST))
@@ -41,7 +51,7 @@ ROM_FILES  := $(wildcard $(ROM_DIR)/*.mem $(ROM_DIR)/*.hex)
 
 VIVADO_ADD_PARAMS :=
 CONSTRAINT_FILES  :=
-EXTRA_BSV_LIBS    := $(addprefix $(CURDIR)/src/,encoder system system_cam synth fpga/common fpga/pa200t fpga/pa200t_cam) $(TEST_DIR)/bdpi
+EXTRA_BSV_LIBS    := $(addprefix $(CURDIR)/src/,encoder system system_cam synth fpga/common fpga/pa200t fpga/pa200t_cam fpga/kv260_cam) $(TEST_DIR)/bdpi
 EXTRA_LIBRARIES   := png X11 z pthread
 RUN_FLAGS         :=
 
@@ -62,7 +72,7 @@ EXTRA_FLAGS += -Xc++ -std=c++23 -D cimg_use_png
 
 # Technology cells and Xilinx primitives (bluetech), first on the path so their packages win over any
 # older copies. BlueJ, bluemipi and bluei2c find it through libraries/bluetech.
-TECH := xilinx/series7
+TECH ?= xilinx/series7
 include $(CURDIR)/libraries/bluetech/BlueTech.mk
 
 # BlueLib has no include guard and is pulled in by BlueAXI.mk, bluetech is included above

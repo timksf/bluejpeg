@@ -7,6 +7,8 @@ import AXI4_Stream :: *;
 import EthernetTypes :: *;
 import UdpRgmiiCsr :: *;
 
+import JpegSink :: *;
+
 typedef enum { PACKET_REQUEST, PACKET_HEADER, PACKET_PAYLOAD, PACKET_FINAL } UdpPacketState_t deriving(Bits, Eq, FShow);
 
 typedef struct {
@@ -15,11 +17,9 @@ typedef struct {
 } UdpPacket_t deriving(Bits, Eq, FShow);
 
 interface UdpPacketizer_ifc;
-    method Bool                            frame_done;
-    method Bool                            packet_sent;
-    interface Put#(AXI4_Stream_Pkg#(8, 0)) jpeg;
-    interface Get#(UdpTxRequest)           tx_header;
-    interface EthernetStreamSource_ifc     tx_payload;
+    interface JpegSink_ifc             sink;
+    interface Get#(UdpTxRequest)       tx_header;
+    interface EthernetStreamSource_ifc tx_payload;
 endinterface
 
 module mkUdpPacketizer(UdpPacketizer_ifc);
@@ -74,16 +74,18 @@ module mkUdpPacketizer(UdpPacketizer_ifc);
         end
     endrule
 
-    method frame_done  = pw_frame;
-    method packet_sent = pw_packet;
+    interface JpegSink_ifc sink;
+        method frame_done  = pw_frame;
+        method packet_sent = pw_packet;
 
-    interface Put jpeg;
-        method Action put(AXI4_Stream_Pkg#(8, 0) byte_in);
-            f_bytes.enq(byte_in.data);
-            Bool complete = byte_in.last || rg_collect_length == 1023;
-            rg_collect_length <= complete ? 0 : rg_collect_length + 1;
-            if(complete) f_packets.enq(UdpPacket_t { length: rg_collect_length + 1, last: byte_in.last });
-        endmethod
+        interface Put jpeg;
+            method Action put(AXI4_Stream_Pkg#(8, 0) byte_in);
+                f_bytes.enq(byte_in.data);
+                Bool complete = byte_in.last || rg_collect_length == 1023;
+                rg_collect_length <= complete ? 0 : rg_collect_length + 1;
+                if(complete) f_packets.enq(UdpPacket_t { length: rg_collect_length + 1, last: byte_in.last });
+            endmethod
+        endinterface
     endinterface
 
     interface Get tx_header;

@@ -18,6 +18,7 @@ import PA200T_CAM_ETH :: *;
 import PA200T_CAM_PLL :: *;
 import PA200T_CAM_Sensor :: *;
 import PA200T_JTAG :: *;
+import UdpPacketizer :: *;
 
 (* always_enabled *)
 interface PA200T_CAM_JPEG_ifc;
@@ -78,18 +79,19 @@ endmodule
  * configuration. LED0 toggles with every frame sent, LED1 shows the receiver interrupt.
  */
 module [Module] mkPA200T_CAM_JPEG#(Clock tck, Reset rst_jtag, Clock rgmii_rxc, Clock mipi_clk_p, Clock mipi_clk_n, Clock clk_200, PA200T_CAM_PLL_ifc pll)(PA200T_CAM_JPEG_ifc);
-    Clock                            clk_sys <- exposeCurrentClock;
-    Reset                            rst_sys <- exposeCurrentReset;
-    JTAGSystem_ifc#(PA200T_JTAG_ifc) i_jtag  <- mkPA200T_JTAG_NATIVE(clk_sys, rst_sys, clocked_by tck, reset_by rst_jtag);
-    PA200T_CAM_ETH_ifc               i_eth   <- mkPA200T_CAM_ETH(pll.clk_125, pll.clk_125_90, rst_sys, rgmii_rxc, clk_200, pll.rst_200);
-    PA200T_CAM_MDIO_ifc              i_mdio  <- mkPA200T_CAM_MDIO;
-    PA200T_CAM_Sensor_ifc            i_cam   <- mkPA200T_CAM_Sensor(mipi_clk_p, mipi_clk_n, pll.clk_mclk, clk_200);
-    BlueJPEG_ifc                     i_enc   <- mkCamEncoder(pll);
-    CamJpegSystem_ifc                i_sys   <- mkCamJpegSystem(i_enc);
+    Clock                            clk_sys      <- exposeCurrentClock;
+    Reset                            rst_sys      <- exposeCurrentReset;
+    JTAGSystem_ifc#(PA200T_JTAG_ifc) i_jtag       <- mkPA200T_JTAG_NATIVE(clk_sys, rst_sys, clocked_by tck, reset_by rst_jtag);
+    PA200T_CAM_ETH_ifc               i_eth        <- mkPA200T_CAM_ETH(pll.clk_125, pll.clk_125_90, rst_sys, rgmii_rxc, clk_200, pll.rst_200);
+    PA200T_CAM_MDIO_ifc              i_mdio       <- mkPA200T_CAM_MDIO;
+    PA200T_CAM_Sensor_ifc            i_cam        <- mkPA200T_CAM_Sensor(mipi_clk_p, mipi_clk_n, pll.clk_mclk, clk_200);
+    BlueJPEG_ifc                     i_enc        <- mkCamEncoder(pll);
+    UdpPacketizer_ifc                i_packetizer <- mkUdpPacketizer;
+    CamJpegSystem_ifc#(16)           i_sys        <- mkCamJpegSystem(i_enc, i_packetizer.sink, cam_yuyv_pixel, cam_yuyv_black);
 
-    mkConnection(i_cam.axis,       i_sys.s_cam);
-    mkConnection(i_sys.tx_header,  i_eth.tx_header);
-    mkConnection(i_sys.tx_payload, i_eth.tx_payload);
+    mkConnection(i_cam.axis,              i_sys.s_cam);
+    mkConnection(i_packetizer.tx_header,  i_eth.tx_header);
+    mkConnection(i_packetizer.tx_payload, i_eth.tx_payload);
 
     //JTAG-to-AXI master -> address-decoded register bus
     Axi4LiteBusCfg_t cfg_bus = defaultValue;

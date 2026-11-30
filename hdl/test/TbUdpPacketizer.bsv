@@ -5,6 +5,7 @@ import GetPut :: *;
 import StmtFSM :: *;
 
 import AXI4_Stream :: *;
+import JpegSink :: *;
 import TestHelper :: *;
 import UdpModel :: *;
 import UdpPacketizer :: *;
@@ -62,7 +63,7 @@ module [Module] mkTbUdpPacketizer(TestHandler_ifc);
 
     rule r_send (rg_active && rg_send_frame < 6);
         Bool last = rg_send_byte + 1 == frame_length(rg_send_frame);
-        i_dut.jpeg.put(AXI4_Stream_Pkg {
+        i_dut.sink.jpeg.put(AXI4_Stream_Pkg {
             data: payload_byte(rg_send_frame, rg_send_byte),
             keep: 1,
             user: 0,
@@ -76,8 +77,8 @@ module [Module] mkTbUdpPacketizer(TestHandler_ifc);
     endrule
 
     rule r_monitor;
-        if(i_dut.frame_done) rg_done_frames <= rg_done_frames + 1;
-        if(i_dut.packet_sent) rg_done_packets <= rg_done_packets + 1;
+        if(i_dut.sink.frame_done) rg_done_frames <= rg_done_frames + 1;
+        if(i_dut.sink.packet_sent) rg_done_packets <= rg_done_packets + 1;
     endrule
 
     Stmt main = seq

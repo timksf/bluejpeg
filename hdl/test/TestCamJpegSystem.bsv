@@ -21,6 +21,7 @@ import CamJpegSystem :: *;
 import TestHelper :: *;
 import Types :: *;
 import UdpModel :: *;
+import UdpPacketizer :: *;
 
 typedef 192 CamTestWidth;
 typedef 192 CamTestHeight;
@@ -35,22 +36,23 @@ String cam_input_image = `ASSETS_DIR + "/sample_192x192.bmp";
  * frame start is counted once.
  */
 module [Module] mkTestCamJpegSystem(TestHandler_ifc);
-    Clock                          clk       <- exposeCurrentClock;
-    Reset                          rst       <- exposeCurrentReset;
-    BlueJPEGCfg_t#(640, 12, 12, 8) cfg       = cam_encoder_cfg(clk, rst);
-    BlueJPEG_ifc                   i_encoder <- mkBlueJPEG(cfg);
-    CamJpegSystem_ifc              i_dut     <- mkCamJpegSystem(i_encoder);
-    TestHandler_ifc                i_test    <- mkCamJpegSystemTest(i_dut);
+    Clock                          clk          <- exposeCurrentClock;
+    Reset                          rst          <- exposeCurrentReset;
+    BlueJPEGCfg_t#(640, 12, 12, 8) cfg          = cam_encoder_cfg(clk, rst);
+    BlueJPEG_ifc                   i_encoder    <- mkBlueJPEG(cfg);
+    UdpPacketizer_ifc              i_packetizer <- mkUdpPacketizer;
+    CamJpegSystem_ifc#(16)         i_dut        <- mkCamJpegSystem(i_encoder, i_packetizer.sink, cam_yuyv_pixel, cam_yuyv_black);
+    TestHandler_ifc                i_test       <- mkCamJpegSystemTest(i_dut, i_packetizer);
     return i_test;
 endmodule
 
-module [Module] mkCamJpegSystemTest#(CamJpegSystem_ifc i_dut)(TestHandler_ifc);
+module [Module] mkCamJpegSystemTest#(CamJpegSystem_ifc#(16) i_dut, UdpPacketizer_ifc i_packetizer)(TestHandler_ifc);
     UdpModel_ifc           i_udp <- mkUdpModel;
     AXI4_Stream_Wr#(16, 1) i_cam <- mkAXI4_Stream_Wr(2);
 
-    mkConnection(i_cam.fab,        i_dut.s_cam);
-    mkConnection(i_dut.tx_header,  i_udp.tx_header);
-    mkConnection(i_dut.tx_payload, i_udp.tx_payload);
+    mkConnection(i_cam.fab,               i_dut.s_cam);
+    mkConnection(i_packetizer.tx_header,  i_udp.tx_header);
+    mkConnection(i_packetizer.tx_payload, i_udp.tx_payload);
 
     //the model's receive direction is not used
     let                          defs_jpeg  <- build_blue_csr_tb_lookup(blue_jpeg_csrs);

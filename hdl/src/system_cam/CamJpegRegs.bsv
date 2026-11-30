@@ -71,7 +71,7 @@ module [BlueCSRCtx_t#(32, 32)] cam_jpeg_regs(CamJpegRegs_ifc);
                             csr_reg_counter_ro('h18, Bit#(32)'(0),        0,  pw_frame_bad,     "COUNT",  "Bad frames",      "Passed frames with a wrong line length or an early frame start.");
 
     csr_reg_def('h1c, "FRSENT", "Sent frames");
-                            csr_reg_counter_ro('h1c, Bit#(32)'(0),        0,  pw_frame_sent,    "COUNT",  "Frames sent",     "Frames whose final packet reached the UDP endpoint.");
+                            csr_reg_counter_ro('h1c, Bit#(32)'(0),        0,  pw_frame_sent,    "COUNT",  "Frames sent",     "Frames whose last byte left the system.");
 
     csr_reg_def('h20, "PERIOD", "Cycles between the last two encoded frame starts");
     let rg_period        <- csr_reg_ho(        'h20, Bit#(32)'(0),        0,  w_period,         "PERIOD", "Frame period",    "Zero until the second frame passes.");
