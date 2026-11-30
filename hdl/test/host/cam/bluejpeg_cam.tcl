@@ -1,4 +1,4 @@
-# Register helpers for the camera JPEG system (src/fpga/pa200t_cam), sourced after udp/helpers.tcl.
+# Register helpers for the camera JPEG system (src/fpga/pa200t_cam), sourced after ../helpers.tcl and ethernet.tcl.
 # Bus map: SYS 0x0000, MDIO 0x1000, ETH 0x2000, JPEG 0x4000, CAM 0x8000 (SCCB 0x8080, CSI-2 receiver 0x8400).
 set cam_tap   pa200t.tap
 set cam_instr 0x3

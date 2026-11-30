@@ -6,7 +6,8 @@ transport select jtag
 adapter speed 1000
 reset_config none
 
-source [file join [file dirname [info script]] .. udp helpers.tcl]
+source [file join [file dirname [info script]] .. helpers.tcl]
+source [file join [file dirname [info script]] ethernet.tcl]
 source [file join [file dirname [info script]] bluejpeg_cam.tcl]
 jtag newtap pa200t tap -irlen 3 -expected-id 0x0000402f
 init

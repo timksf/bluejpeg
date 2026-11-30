@@ -17,9 +17,9 @@ import BlueJPEGTestHelper :: *;
 import TestHelper :: *;
 import Types :: *;
 
-import "BDPI" function Action prepare_udp_test_image(String path, Bool full_size);
+import "BDPI" function Action prepare_test_image(String path, Bool full_size);
 
-`ifdef UDP_TEST_1080P
+`ifdef TEST_1080P
 typedef 1920 ThroughputWidth;
 typedef 1080 ThroughputHeight;
 String source_image = `ASSETS_DIR + "/sample_1920x1280.bmp";
@@ -149,7 +149,7 @@ module [Module] mkEncoderThroughput#(Integer dct_divider, Bool shallow_dct, Samp
     endrule
 
     Stmt main = seq
-        prepare_udp_test_image(source_image, full_size);
+        prepare_test_image(source_image, full_size);
         action
             let source <- create_SimRAM(3000000, 4);
             let reference <- create_SimRAM(3000000, 4);
@@ -157,11 +157,11 @@ module [Module] mkEncoderThroughput#(Integer dct_divider, Bool shallow_dct, Samp
             rg_reference <= reference;
         endaction
         action
-            let image <- create_ImageLoader("udp_test_image.bmp");
+            let image <- create_ImageLoader("test_image.bmp");
             write_to_mem_interleaved_ImageLoader(image, rg_source, 0);
         endaction
         action
-            let length <- jpeg_encode_ref("udp_test_image.bmp", frame_422 ? 1 : 0, rg_reference, 0);
+            let length <- jpeg_encode_ref("test_image.bmp", frame_422 ? 1 : 0, rg_reference, 0);
             rg_length <= length;
         endaction
         bjpeg_wait_tables_ready(i_cfg, rg_rsp);

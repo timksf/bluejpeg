@@ -4,11 +4,11 @@
 #include <vector>
 
 //preserve the top raster rows and BMP storage orientation for the large simulation fixture
-extern "C" void prepare_udp_test_image(const char* path, uint8_t large) {
+extern "C" void prepare_test_image(const char* path, uint8_t large) {
     std::ifstream input(path, std::ios::binary);
     std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(input)), {});
     if (bytes.size() < 54 || bytes[0] != 'B' || bytes[1] != 'M')
-        throw std::runtime_error("ERROR: invalid UDP test BMP");
+        throw std::runtime_error("ERROR: invalid test BMP");
     auto read32 = [&](size_t offset) {
         uint32_t value = 0;
         for (unsigned i = 0; i < 4; ++i) value |= uint32_t(bytes.at(offset + i)) << (8 * i);
@@ -29,7 +29,7 @@ extern "C" void prepare_udp_test_image(const char* path, uint8_t large) {
         write32(22, 1080);
         write32(34, stride * 1080);
     }
-    std::ofstream output("udp_test_image.bmp", std::ios::binary);
+    std::ofstream output("test_image.bmp", std::ios::binary);
     output.write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
-    if (!output) throw std::runtime_error("ERROR: cannot write UDP test BMP");
+    if (!output) throw std::runtime_error("ERROR: cannot write test BMP");
 }

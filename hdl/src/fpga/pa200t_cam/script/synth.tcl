@@ -36,7 +36,7 @@ place_design
 phys_opt_design -directive AggressiveFanoutOpt
 route_design
 phys_opt_design
-source [file join $hdl_dir src fpga pa200t_udp script refine_timing.tcl]
+source [file join $script_dir refine_timing.tcl]
 
 report_timing_summary -file $project_dir/${project_name}_tim3.rpt
 report_utilization -file $project_dir/${project_name}_util3.rpt

@@ -1,6 +1,6 @@
-package PA200T_UDP_JTAG;
+package PA200T_JTAG;
 
-//copied from pa200t/hdl/src/PA200T_UDP_JTAG.bsv, keep the TAP identical so the pa200t host scripts apply
+//TAP of the PA200T tops, the host scripts depend on its instructions
 
 import Clocks :: *;
 import BlueJ :: *;
@@ -16,7 +16,7 @@ interface LEDControl_ifc#(numeric type n);
     method Bit#(n) pins;
 endinterface
 
-interface PA200T_UDP_JTAG_ifc;
+interface PA200T_JTAG_ifc;
     interface Bit#(2) leds;
 
     interface AXI4_Lite_Master_Rd_Fab#(32, 32) m_axil_rd;
@@ -41,7 +41,7 @@ module mkLEDControl#(Reg#(JtagLedCtrl_t#(n, w)) rg_led_ctrl)(LEDControl_ifc#(n))
 endmodule
 
 //the bscan variant needs no pins as those are mapped implicitly by vivado
-module [Module] mkPA200T_UDP_JTAG_BSCANE2(PA200T_UDP_JTAG_ifc);
+module [Module] mkPA200T_JTAG_BSCANE2(PA200T_JTAG_ifc);
     BSCANE2_Config cfg_bscan_led = BSCANE2_Config { p_DISABLE_JTAG: False, p_JTAG_CHAIN: 3 };
     BSCANE2_Config cfg_bscan_axi = BSCANE2_Config { p_DISABLE_JTAG: False, p_JTAG_CHAIN: 4 };
 
@@ -74,7 +74,7 @@ module [Module] mkPA200T_UDP_JTAG_BSCANE2(PA200T_UDP_JTAG_ifc);
 endmodule
 
 //custom tap variant; the jtag system itself runs in the TCK domain, everything that leaves this domain has to use CDC
-module [JTAGSystem#(2, 3)] pa200t_udp_jtag_system#(Clock clk_sys, Reset rst_sys)(PA200T_UDP_JTAG_ifc);
+module [JTAGSystem#(2, 3)] pa200t_jtag_system#(Clock clk_sys, Reset rst_sys)(PA200T_JTAG_ifc);
     jtag_meta_config(0, 'b00000010111, 'h04);
     jtag_set_reg_tdo(True);
     jtag_set_idcode_instr(0);
@@ -95,8 +95,8 @@ module [JTAGSystem#(2, 3)] pa200t_udp_jtag_system#(Clock clk_sys, Reset rst_sys)
     interface m_axil_wr = i_jtag2axil.m_axil_wr;
 endmodule
 
-module [Module] mkPA200T_UDP_JTAG_NATIVE#(Clock clk_sys, Reset rst_sys)(JTAGSystem_ifc#(PA200T_UDP_JTAG_ifc));
-    JTAGSystem_ifc#(PA200T_UDP_JTAG_ifc) i_jtag_sys <- build_jtag_system(pa200t_udp_jtag_system(clk_sys, rst_sys));
+module [Module] mkPA200T_JTAG_NATIVE#(Clock clk_sys, Reset rst_sys)(JTAGSystem_ifc#(PA200T_JTAG_ifc));
+    JTAGSystem_ifc#(PA200T_JTAG_ifc) i_jtag_sys <- build_jtag_system(pa200t_jtag_system(clk_sys, rst_sys));
     return i_jtag_sys;
 endmodule
 

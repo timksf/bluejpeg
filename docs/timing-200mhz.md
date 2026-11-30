@@ -7,7 +7,7 @@ The color encoder `mkBlueJPEGTop_1920_12` (maximum width 1920, color, double-buf
 group exclusions, placement constraints or arithmetic approximations are used, the clock crossings
 between main and DCT clock stay timed, and all internal endpoints have clocks and delay constraints.
 External I/O delays and board clock roots are outside the scope of an out-of-context run and are
-checked when the core is integrated, as in the [1080p30 demonstration](1080p30-demo.md).
+checked when the core is integrated, as in the [camera system](cam-system.md).
 
 ## Result
 

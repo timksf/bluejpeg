@@ -7,19 +7,6 @@
 #   make bitstream SYNTH=ooc TOP_MODULE=mkBlueJPEGTop_1920_12   out-of-context synthesis of a core variant (src/synth)
 #   make bitstream SYSTEM=cam                   PA200T camera -> JPEG -> UDP design (src/fpga/pa200t_cam)
 
-ifeq ($(SYSTEM),udp)
-UDP_MEMORY      ?= mig
-ifeq ($(UDP_DEMO_200),1)
-ifneq ($(UDP_MEMORY),mig)
-$(error UDP_DEMO_200 requires UDP_MEMORY=mig)
-endif
-endif
-MAIN_MODULE      := fpga/pa200t_udp/PA200T_UDP_JPEG
-TOP_MODULE       ?= mkPA200T_UDP_JPEG_Top
-PROJECT_NAME     := BlueJPEG_PA200T_UDP
-SCRIPT           := $(CURDIR)/src/fpga/pa200t_udp/script/synth.tcl
-endif
-
 ifeq ($(SYSTEM),cam)
 MAIN_MODULE      := fpga/pa200t_cam/PA200T_CAM_JPEG
 TOP_MODULE       ?= mkPA200T_CAM_JPEG_Top
@@ -46,7 +33,7 @@ BSV_TOOLS        ?= $(abspath ../dep/BSVTools)
 PART             := xc7a200tfbg484-2
 SCRIPT           ?= $(CURDIR)/src/fpga/pa200t/script/synth.tcl
 
-BUILDDIR ?= build/$(if $(filter VERILOG,$(SIM_TYPE)),$(PROJECT_NAME)$(if $(filter udp,$(SYSTEM)),_$(UDP_MEMORY)$(if $(filter 1,$(UDP_DEMO_200)),_200)),$(RUN_TEST))
+BUILDDIR ?= build/$(if $(filter VERILOG,$(SIM_TYPE)),$(PROJECT_NAME),$(RUN_TEST))
 
 ASSETS_DIR := $(abspath ../assets)
 ROM_DIR    := $(CURDIR)/rom
@@ -54,7 +41,7 @@ ROM_FILES  := $(wildcard $(ROM_DIR)/*.mem $(ROM_DIR)/*.hex)
 
 VIVADO_ADD_PARAMS :=
 CONSTRAINT_FILES  :=
-EXTRA_BSV_LIBS    := $(addprefix $(CURDIR)/src/,encoder system system_udp system_cam synth fpga/common fpga/pa200t fpga/pa200t_udp fpga/pa200t_cam) $(TEST_DIR)/bdpi
+EXTRA_BSV_LIBS    := $(addprefix $(CURDIR)/src/,encoder system system_cam synth fpga/common fpga/pa200t fpga/pa200t_cam) $(TEST_DIR)/bdpi
 EXTRA_LIBRARIES   := png X11 z pthread
 RUN_FLAGS         :=
 
@@ -64,21 +51,8 @@ EXTRA_FLAGS += -D ASSETS_DIR=\"$(ASSETS_DIR)\"
 # the camera register maps (receiver statistics, SCCB) need more elaboration steps than the default
 EXTRA_FLAGS += -steps-max-intervals 120
 
-ifeq ($(UDP_TEST_1080P),1)
-EXTRA_FLAGS += -D UDP_TEST_1080P
-endif
-
-ifeq ($(SYSTEM),udp)
-ifeq ($(UDP_DEMO_200),1)
-EXTRA_FLAGS += -D UDP_DEMO_200
-endif
-ifeq ($(UDP_MEMORY),bram)
-EXTRA_FLAGS += -D UDP_USE_BRAM
-else ifeq ($(UDP_MEMORY),mig)
-VERILOGDIR_EXTRAS += $(CURDIR)/src/fpga/pa200t_udp/ip/mig_wrapper.v
-else
-$(error UDP_MEMORY must be mig or bram)
-endif
+ifeq ($(TEST_1080P),1)
+EXTRA_FLAGS += -D TEST_1080P
 endif
 
 # Bluesim only: C++ reference models (test/bdpi) and image I/O

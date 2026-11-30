@@ -31,10 +31,6 @@ module [Module] mkTbUdpPacketizer(TestHandler_ifc);
     mkConnection(i_dut.tx_header, i_udp.tx_header);
     mkConnection(i_dut.tx_payload, i_udp.tx_payload);
 
-    rule r_unused_rx;
-        i_udp.rx_payload.ptready(True);
-    endrule
-
     Reg#(Bool)      rg_active        <- mkReg(False);
     Reg#(UInt#(32)) rg_cycle         <- mkReg(0);
     Reg#(UInt#(16)) rg_send_frame    <- mkReg(0);

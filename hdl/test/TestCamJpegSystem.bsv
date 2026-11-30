@@ -52,11 +52,6 @@ module [Module] mkCamJpegSystemTest#(CamJpegSystem_ifc i_dut)(TestHandler_ifc);
     mkConnection(i_dut.tx_payload, i_udp.tx_payload);
 
     //the model's receive direction is not used
-    (* fire_when_enabled, no_implicit_conditions *)
-    rule r_udp_rx_unused;
-        i_udp.rx_payload.ptready(True);
-    endrule
-
     let                          defs_jpeg  <- build_blue_csr_tb_lookup(blue_jpeg_csrs);
     let                          defs_sys   <- build_blue_csr_tb_lookup(cam_jpeg_regs);
     AXI4_Lite_Master_Rd#(32, 32) i_jpeg_rd  <- mkAXI4_Lite_Master_Rd(1);

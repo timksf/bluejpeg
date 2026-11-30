@@ -87,7 +87,7 @@ Run inside `nix develop ./nix` from the repository root. Vivado is needed for sy
 
 ```sh
 make -C hdl sim RUN_TEST=TestJPEGBitAccuracy                      # JPEG bytes compared with the C++ reference
-make -C hdl sim RUN_TEST=TbEncoderThroughput UDP_TEST_1080P=1     # 1080p throughput and byte check
+make -C hdl sim RUN_TEST=TbEncoderThroughput TEST_1080P=1     # 1080p throughput and byte check
 make -C hdl bitstream SYNTH=ooc TOP_MODULE=mkBlueJPEGTop_1920_12  # out-of-context implementation
 ```
 

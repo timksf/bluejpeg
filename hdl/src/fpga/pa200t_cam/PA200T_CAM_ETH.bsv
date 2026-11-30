@@ -1,4 +1,4 @@
-package PA200T_UDP_ETH;
+package PA200T_CAM_ETH;
 
 import Clocks :: *;
 import Connectable :: *;
@@ -9,7 +9,7 @@ import BlueXilinx :: *;
 import BlueEthernet :: *;
 
 (* always_ready, always_enabled *)
-interface PA200T_UDP_MDIO_ifc;
+interface PA200T_CAM_MDIO_ifc;
     method Bool                               phy_rstn;
     method Bit#(1)                            mdc;
     interface Inout#(Bit#(1))                 mdio;
@@ -17,7 +17,7 @@ interface PA200T_UDP_MDIO_ifc;
     interface AXI4_Lite_Slave_Wr_Fab#(32, 32) s_wr;
 endinterface
 
-module [Module] mkPA200T_UDP_MDIO(PA200T_UDP_MDIO_ifc);
+module [Module] mkPA200T_CAM_MDIO(PA200T_CAM_MDIO_ifc);
     MdioAxiLite_ifc i_mdio <- mkMdioAxiLite;
     IOBUF_ifc       i_io   <- iobuf(defaultValue);
 
@@ -36,7 +36,7 @@ module [Module] mkPA200T_UDP_MDIO(PA200T_UDP_MDIO_ifc);
 endmodule
 
 (* always_ready, always_enabled *)
-interface PA200T_UDP_RGMII_ifc;
+interface PA200T_CAM_RGMII_ifc;
     method Bit#(1) txc;
     method Bit#(4) txd;
     method Bit#(1) tx_ctl;
@@ -44,8 +44,8 @@ interface PA200T_UDP_RGMII_ifc;
     method Action rx((* port = "rxd" *) Bit#(4) rxd, (* port = "rx_ctl" *) Bit#(1) rx_ctl);
 endinterface
 
-interface PA200T_UDP_ETH_ifc;
-    interface PA200T_UDP_RGMII_ifc            rgmii;
+interface PA200T_CAM_ETH_ifc;
+    interface PA200T_CAM_RGMII_ifc            rgmii;
     interface AXI4_Lite_Slave_Rd_Fab#(32, 32) s_rd;
     interface AXI4_Lite_Slave_Wr_Fab#(32, 32) s_wr;
     interface Put#(UdpTxRequest)              tx_header;
@@ -54,15 +54,11 @@ interface PA200T_UDP_ETH_ifc;
     interface EthernetStreamSource_ifc        rx_payload;
 endinterface
 
-module [Module] mkPA200T_UDP_ETH#(Clock clk_125, Clock clk_125_90, Reset rst_125, Clock rgmii_rxc, Clock clk_200, Reset rst_200)(PA200T_UDP_ETH_ifc);
+module [Module] mkPA200T_CAM_ETH#(Clock clk_125, Clock clk_125_90, Reset rst_125, Clock rgmii_rxc, Clock clk_200, Reset rst_200)(PA200T_CAM_ETH_ifc);
     UdpParameters cfg_udp = defaultValue;
     cfg_udp.checksum_payload_fifo_depth = 2048;
-    cfg_udp.arp_request_retry_interval  = 162500000;
-    cfg_udp.arp_request_timeout         = 2437500000;
-`ifdef UDP_DEMO_200
-    cfg_udp.arp_request_retry_interval  = 250000000;
-    cfg_udp.arp_request_timeout         = 3750000000;
-`endif
+    cfg_udp.arp_request_retry_interval  = 250000000;    //2 s at 125 MHz
+    cfg_udp.arp_request_timeout         = 3750000000;   //30 s at 125 MHz
     RgmiiMacParameters cfg_mac = defaultValue;
 
     UdpRgmiiAxiLite_ifc     i_eth      <- mkUdpRgmiiAxiLite(cfg_udp, cfg_mac, clk_125, clk_125_90, rst_125, rgmii_rxc);
@@ -74,7 +70,7 @@ module [Module] mkPA200T_UDP_ETH#(Clock clk_125, Clock clk_125_90, Reset rst_125
         i_eth.mdio.mdio_i(1);
     endrule
 
-    interface PA200T_UDP_RGMII_ifc rgmii;
+    interface PA200T_CAM_RGMII_ifc rgmii;
         method txc    = i_txc;
         method txd    = i_eth.pins.tx_data;
         method tx_ctl = i_eth.pins.tx_ctl;

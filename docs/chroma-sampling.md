@@ -57,5 +57,5 @@ Simulation, 1920 × 1080, non-stalling sink, DCT at one eighth of the main clock
 make -C hdl sim RUN_TEST=TestJPEGBitAccuracy422                          # averaged 4:2:2 against the C++ reference
 make -C hdl sim RUN_TEST=TestJPEGBitAccuracy422In                        # 4:2:2 input
 make -C hdl sim RUN_TEST=TestJPEGBitAccuracyRuntime                      # 4:2:2, 4:4:4 and 4:2:2 frames in a row
-make -C hdl sim RUN_TEST=TbEncoderThroughput422Div8 UDP_TEST_1080P=1     # 1080p throughput budget and byte check
+make -C hdl sim RUN_TEST=TbEncoderThroughput422Div8 TEST_1080P=1     # 1080p throughput budget and byte check
 ```

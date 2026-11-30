@@ -15,12 +15,11 @@ import BlueXilinx :: *;
 import BlueJPEG :: *;
 import BlueJPEGClockCrossing :: *;
 import CamJpegSystem :: *;
+import PA200T_CAM_ETH :: *;
 import PA200T_CAM_PLL :: *;
 import PA200T_CAM_Sensor :: *;
+import PA200T_JTAG :: *;
 import PA200T_Pads :: *;
-import PA200T_UDP_ETH :: *;
-import PA200T_UDP_JTAG :: *;
-import UdpBoardPins :: *;
 
 (* always_enabled *)
 interface PA200T_CAM_JPEG_ifc;
@@ -39,7 +38,7 @@ interface PA200T_CAM_JPEG_ifc;
     (* prefix = "mdio_mdio" *)
     interface Inout#(Bit#(1)) mdio;
     (* prefix = "rgmii" *)
-    interface PA200T_UDP_RGMII_ifc rgmii;
+    interface PA200T_CAM_RGMII_ifc rgmii;
     (* prefix = "mipi" *)
     interface PA200T_MIPI_ifc mipi;
 endinterface
@@ -50,11 +49,10 @@ interface PA200T_CAM_JPEG_Core_ifc;
     method Bit#(1)                 phy_rstn;
     method Bit#(1)                 mdc;
     interface Inout#(Bit#(1))      mdio;
-    interface PA200T_UDP_RGMII_ifc rgmii;
+    interface PA200T_CAM_RGMII_ifc rgmii;
     interface PA200T_MIPI_ifc      mipi;
 endinterface
 
-//SYS, MDIO, ETH and JPEG at the offsets of the UDP system, so its host scripts apply
 module [AddrMapCtx_t#(32, Axi4LiteSlaveFab_ifc#(32, 32))] pa200t_cam_addr_map#(Axi4LiteSlaveFab_ifc#(32, 32) sys, Axi4LiteSlaveFab_ifc#(32, 32) mdio, Axi4LiteSlaveFab_ifc#(32, 32) eth, Axi4LiteSlaveFab_ifc#(32, 32) jpeg, Axi4LiteSlaveFab_ifc#(32, 32) cam)(Empty);
     addr_map_def("PA200T camera JPEG UDP AXI4-Lite");
     addr_map_target('h0000, 'h1000, "SYS",  sys);
@@ -80,9 +78,9 @@ endmodule
 
 (* no_default_clock, no_default_reset *)
 module [Module] mkPA200T_CAM_JPEG_Pins#(Clock tck, Clock clk_p, Clock clk_n, Clock rgmii_rxc, Clock mipi_clk_p, Clock mipi_clk_n)(PA200T_CAM_JPEG_ifc);
-    UdpPadIn_ifc             i_tms  <- mkUdpPadIn(tck);
-    UdpPadIn_ifc             i_tdi  <- mkUdpPadIn(tck);
-    PA200T_CAM_JPEG_Core_ifc i_core <- wrap_diff_clk(mkPA200T_CAM_JPEG_Clocks(tck, rgmii_rxc, mipi_clk_p, mipi_clk_n, i_tms.value, i_tdi.value), clk_p, clk_n);
+    PadIn_ifc#(1)            i_tms  <- pad_in_async(tck);
+    PadIn_ifc#(1)            i_tdi  <- pad_in_async(tck);
+    PA200T_CAM_JPEG_Core_ifc i_core <- wrap_diff_clk(mkPA200T_CAM_JPEG_Clocks(tck, rgmii_rxc, mipi_clk_p, mipi_clk_n, i_tms.i, i_tdi.i), clk_p, clk_n);
 
     method tms      = i_tms.pad;
     method tdi      = i_tdi.pad;
@@ -104,7 +102,7 @@ module [Module] mkPA200T_CAM_JPEG_Clocks#(Clock tck, Clock rgmii_rxc, Clock mipi
     return i_core;
 endmodule
 
-module mkCamTapInputs#(Bit#(1) tms_in, Bit#(1) tdi_in, JTAGSystem_ifc#(PA200T_UDP_JTAG_ifc) tap)(Empty);
+module mkCamTapInputs#(Bit#(1) tms_in, Bit#(1) tdi_in, JTAGSystem_ifc#(PA200T_JTAG_ifc) tap)(Empty);
     (* fire_when_enabled, no_implicit_conditions *)
     rule r_inputs;
         tap.tms(tms_in);
@@ -120,14 +118,14 @@ endmodule
  * configuration. LED0 toggles with every frame sent, LED1 shows the receiver interrupt.
  */
 module [Module] mkPA200T_CAM_JPEG#(Clock tck, Reset rst_jtag, Bit#(1) tms_in, Bit#(1) tdi_in, Clock rgmii_rxc, Clock mipi_clk_p, Clock mipi_clk_n, Clock clk_200, PA200T_CAM_PLL_ifc pll)(PA200T_CAM_JPEG_Core_ifc);
-    Clock                                clk_sys <- exposeCurrentClock;
-    Reset                                rst_sys <- exposeCurrentReset;
-    JTAGSystem_ifc#(PA200T_UDP_JTAG_ifc) i_jtag  <- mkPA200T_UDP_JTAG_NATIVE(clk_sys, rst_sys, clocked_by tck, reset_by rst_jtag);
-    PA200T_UDP_ETH_ifc                   i_eth   <- mkPA200T_UDP_ETH(pll.clk_125, pll.clk_125_90, rst_sys, rgmii_rxc, clk_200, pll.rst_200);
-    PA200T_UDP_MDIO_ifc                  i_mdio  <- mkPA200T_UDP_MDIO;
-    PA200T_CAM_Sensor_ifc                i_cam   <- mkPA200T_CAM_Sensor(mipi_clk_p, mipi_clk_n, pll.clk_mclk, clk_200);
-    BlueJPEG_ifc                         i_enc   <- mkCamEncoder(pll);
-    CamJpegSystem_ifc                    i_sys   <- mkCamJpegSystem(i_enc);
+    Clock                            clk_sys <- exposeCurrentClock;
+    Reset                            rst_sys <- exposeCurrentReset;
+    JTAGSystem_ifc#(PA200T_JTAG_ifc) i_jtag  <- mkPA200T_JTAG_NATIVE(clk_sys, rst_sys, clocked_by tck, reset_by rst_jtag);
+    PA200T_CAM_ETH_ifc               i_eth   <- mkPA200T_CAM_ETH(pll.clk_125, pll.clk_125_90, rst_sys, rgmii_rxc, clk_200, pll.rst_200);
+    PA200T_CAM_MDIO_ifc              i_mdio  <- mkPA200T_CAM_MDIO;
+    PA200T_CAM_Sensor_ifc            i_cam   <- mkPA200T_CAM_Sensor(mipi_clk_p, mipi_clk_n, pll.clk_mclk, clk_200);
+    BlueJPEG_ifc                     i_enc   <- mkCamEncoder(pll);
+    CamJpegSystem_ifc                i_sys   <- mkCamJpegSystem(i_enc);
 
     mkCamTapInputs(tms_in, tdi_in, i_jtag, clocked_by tck, reset_by rst_jtag);
 

@@ -22,12 +22,24 @@ over JTAG. The [bus map](#bus-map-and-registers) lists the registers. The MDIO c
   line of the wrong length or an early frame start ends the pass, the rest of the frame is filled with black and
   the frame is counted as bad, so the encoder always finishes. Lines after the frame height are dropped. The
   camera stream is drained at all times, so the receiver never backs up
-- JPEG datagrams leave on UDP port 5001 in the format of the [UDP system](udp-system.md), so `recv_jpeg.py`
-  reassembles them
+- JPEG datagrams leave on UDP port 5001, `recv_jpeg.py` reassembles them
 
 The camera does not wait. Every frame start finds the encoder either idle (frame encoded) or still busy with the
 previous frame (frame skipped). Encoding every frame needs the encoder to finish a frame, including its last strip
 and the JPEG tail, within the camera's vertical blanking.
+
+### JPEG datagrams
+
+Each datagram carries an eight-byte header and 1 to 1024 JPEG bytes. The packetizer stores one datagram and collects the
+next while it sends.
+
+| Byte | Field |
+| --- | --- |
+| 0 | Magic `0x4A` |
+| 1 | Flags, bit 0 marks the last packet of a frame |
+| 2 and 3 | Frame number, big-endian, wraps |
+| 4 and 5 | Sequence number within the frame, big-endian, starting at 0 |
+| 6 and 7 | JPEG payload length, big-endian |
 
 ### Other sensor formats
 
@@ -89,6 +101,9 @@ Run from the repository root inside `nix develop ./nix`.
 ```sh
 make -C hdl sim RUN_TEST=TestCamJpegSystem        # YUYV camera model -> system -> UDP model
 make -C hdl sim RUN_TEST=TestCamJpegSystemAsync   # the same with the encoder behind the clock crossing
+make -C hdl sim RUN_TEST=TbUdpPacketizer          # packet lengths, stalls, overlap
+python3 -m unittest discover -s hdl/test/host/cam -p 'test_*.py'
+git -C dep/BSVTools apply ../../hdl/patches/bsvtools-vivado-exit.patch   # once, Vivado failures stop the build
 make -C hdl bitstream SYSTEM=cam
 ```
 
@@ -104,11 +119,11 @@ endpoint, the encoder, the gate and the receiver's filter and frame checks and l
 defaults are the point-to-point link with the host at 10.0.50.1 and the board at 10.0.50.2, and 640 × 480.
 
 ```sh
-openocd -f hdl/test/host/udp/pa200t_load.tcl -c 'pld load 0 /path/to/image.bit' -c shutdown
+openocd -f hdl/test/host/pa200t_load.tcl -c 'pld load 0 /path/to/image.bit' -c shutdown
 nmcli con up fpga-p2p
 openocd -f hdl/test/host/cam/bluejpeg_cam_jlink.tcl
 python3 hdl/test/host/cam/cam_view.py                  # live view, inside nix develop ./nix (ffplay)
-python3 hdl/test/host/udp/recv_jpeg.py --output cam-rx # or save every frame
+python3 hdl/test/host/cam/recv_jpeg.py --output cam-rx # or save every frame
 ```
 
 On a LAN instead of the point-to-point link, set the addresses before the script, for example

@@ -55,16 +55,15 @@ the tested clock ratios, other ratios may need more.
 ## Effect of the output path
 
 Output stalls propagate back until the metadata queues fill and dispatch stops. A packetizer that
-stopped collecting while sending limited the DDR3/UDP system to 91.4 % in simulation. It now collects
-the next packet during transmission, and the [1080p30 demonstration](1080p30-demo.md) runs without
-encoder output stalls.
+stopped collecting while sending limited an earlier system to 91.4 % in simulation. The packetizer of the
+[camera system](cam-system.md) collects the next packet during transmission.
 
 ## Reproducing
 
 ```sh
-make -C hdl sim RUN_TEST=TbEncoderThroughput UDP_TEST_1080P=1 BUILDDIR=build/throughput_shared
-make -C hdl sim RUN_TEST=TbEncoderThroughputDiv8 UDP_TEST_1080P=1 BUILDDIR=build/throughput_div8
-make -C hdl sim RUN_TEST=TbEncoderThroughputShallow UDP_TEST_1080P=1 BUILDDIR=build/throughput_shallow
+make -C hdl sim RUN_TEST=TbEncoderThroughput TEST_1080P=1 BUILDDIR=build/throughput_shared
+make -C hdl sim RUN_TEST=TbEncoderThroughputDiv8 TEST_1080P=1 BUILDDIR=build/throughput_div8
+make -C hdl sim RUN_TEST=TbEncoderThroughputShallow TEST_1080P=1 BUILDDIR=build/throughput_shallow
 make -C hdl sim RUN_TEST=TestDCTShallow             # deep and shallow DCT bit-identical under stalls
 ```
 
