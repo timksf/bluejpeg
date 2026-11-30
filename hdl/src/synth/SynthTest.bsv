@@ -11,6 +11,7 @@ import DUProc :: *;
 import ZigZag :: *;
 import BlueJPEG :: *;
 import JPEGBitstream :: *;
+import TableStorage :: *;
 import TransposeBuffer :: *;
 import DCT2D_Optimized :: *;
 import ImageTilingEngine :: *;
@@ -102,8 +103,10 @@ module [Module] mkDUProc_16b(DUProcLegacy_ifc#(8, 16));
         shallow_dct      : False
     };
 
+    TableStorage_ifc#(12) i_tables <- mkTableStorage(quant_scale, True);
+
     DUProcLegacy_ifc#(8, 16) ifc();
-    mkDUProc#(mcuproc_cfg) __int(ifc);
+    mkDUProc#(mcuproc_cfg, i_tables.quant_scaled) __int(ifc);
     return ifc;
 endmodule
 
@@ -129,8 +132,10 @@ module [Module] mkDUProc_Opt_8b(DUProc_ifc#(8));
         shallow_dct      : False
     };
 
+    TableStorage_ifc#(12) i_tables <- mkTableStorage(quant_scale, True);
+
     DUProc_ifc#(8) ifc();
-    mkDUProc_Opt#(du_proc_cfg) __int(ifc);
+    mkDUProc_Opt#(du_proc_cfg, i_tables.quant_scaled) __int(ifc);
     return ifc;
 endmodule
 

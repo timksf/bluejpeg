@@ -8,9 +8,14 @@ import SpecialFIFOs :: *;
 
 import Types :: *;
 
+//component of a DU (0 Y, 1 Cb, 2 Cr), is_last on the last DU of a frame
+typedef struct {
+    Bit#(2) comp;
+    Bool    is_last;
+} RLEDUMeta_t deriving(Bits, Eq, FShow);
+
 interface RLE_ifc#(numeric type bits);
-    method Action rewind();
-    interface Put#(Bit#(2)) du_comp;
+    interface Put#(RLEDUMeta_t) du_meta;
     interface Server#(Int#(bits), RLETag_t#(bits)) data;
 endinterface
 
@@ -44,10 +49,10 @@ module mkRLE(RLE_ifc#(bits))
     Reg#(Bit#(6)) rg_idx      <- mkReg(0);
     Reg#(Bit#(6)) rg_zero_run <- mkReg(0);
 
-    // Per-DU component ID (0=Y, 1=Cb, 2=Cr); eight credits cover the main/8 DCT latency.
-    FIFO#(Bit#(2)) f_comp <- mkSizedFIFO(8);
+    //eight credits cover the main/8 DCT latency
+    FIFO#(RLEDUMeta_t) f_meta <- mkSizedFIFO(8);
 
-    //separate DC predictor per component (JPEG requires per-component)
+    //separate DC predictor per component (JPEG requires per-component), cleared by the last DU of a frame
     Vector#(3, Reg#(Int#(bits))) rg_prev_dc <- replicateM(mkReg(0));
 
     function Reg#(Int#(bits)) prev_dc_reg(Bit#(2) comp);
@@ -58,20 +63,25 @@ module mkRLE(RLE_ifc#(bits))
     //to emit one or more ZRL tags before emitting the AC tag
     Reg#(Maybe#(Int#(bits))) rg_stall_val <- mkReg(tagged Invalid);
 
-    //rewind only pulses, r_rewind owns the reset and the processing rules stand still in that cycle
-    PulseWire pw_rewind <- mkPulseWire;
+    function Action end_block();
+        action
+            rg_idx <= 0;
+            f_meta.deq;
+            if(f_meta.first.is_last) writeVReg(rg_prev_dc, replicate(0));
+        endaction
+    endfunction
 
-    rule r_classify (!pw_rewind);
+    rule r_classify;
         let val = f_in.first;
         f_in.deq;
         f_classified.enq(tuple2(val == 0, val));
     endrule
 
-    rule r_process_dc (!pw_rewind && rg_idx == 0 && !isValid(rg_stall_val));
+    rule r_process_dc (rg_idx == 0 && !isValid(rg_stall_val));
         match {.is_zero, .val} = f_classified.first;
         f_classified.deq;
 
-        let comp = f_comp.first;
+        let comp = f_meta.first.comp;
         let prev = prev_dc_reg(comp);
 
         f_out.enq(tagged DCDiff (val - prev));
@@ -81,7 +91,7 @@ module mkRLE(RLE_ifc#(bits))
         rg_zero_run <= 0;
     endrule
 
-    rule r_process_ac (!pw_rewind && rg_idx > 0 && !isValid(rg_stall_val));
+    rule r_process_ac (rg_idx > 0 && !isValid(rg_stall_val));
         match {.is_zero, .val} = f_classified.first;
         f_classified.deq;
 
@@ -89,9 +99,8 @@ module mkRLE(RLE_ifc#(bits))
             if(rg_idx == 63) begin
                 //if last value is zero, emit EOB
                 f_out.enq(tagged EOB);
-                rg_idx      <= 0;
                 rg_zero_run <= 0;
-                f_comp.deq;
+                end_block;
             end else begin
                 //otherwise, skip over zeros
                 rg_idx      <= rg_idx + 1;
@@ -109,16 +118,13 @@ module mkRLE(RLE_ifc#(bits))
                 f_out.enq(tagged AC ACRun_t { run: truncate(rg_zero_run), val: val });
                 rg_zero_run <= 0;
 
-                if(rg_idx == 63) begin
-                    rg_idx <= 0; f_comp.deq;
-                end else begin
-                    rg_idx <= rg_idx + 1;
-                end
+                if(rg_idx == 63) end_block;
+                else             rg_idx <= rg_idx + 1;
             end
         end
     endrule
 
-    rule r_process_zrl (!pw_rewind && isValid(rg_stall_val));
+    rule r_process_zrl (isValid(rg_stall_val));
         let val = fromMaybe(?, rg_stall_val);
 
         if(rg_zero_run >= 16) begin
@@ -129,29 +135,12 @@ module mkRLE(RLE_ifc#(bits))
             rg_zero_run <= 0;
             rg_stall_val <= tagged Invalid; //clear stall
 
-            if(rg_idx == 63) begin
-                rg_idx <= 0; f_comp.deq;
-            end else begin
-                rg_idx <= rg_idx + 1;
-            end
+            if(rg_idx == 63) end_block;
+            else             rg_idx <= rg_idx + 1;
         end
     endrule
 
-    (* fire_when_enabled, no_implicit_conditions *)
-    rule r_rewind (pw_rewind);
-        rg_idx       <= 0;
-        rg_zero_run  <= 0;
-        writeVReg(rg_prev_dc, replicate(0));
-        rg_stall_val <= tagged Invalid;
-        f_comp.clear;
-        f_in.clear;
-        f_classified.clear;
-        f_out.clear;
-    endrule
-
-    method rewind = pw_rewind.send;
-
-    interface du_comp = toPut(f_comp);
+    interface du_meta = toPut(f_meta);
     interface data    = toGPServer(f_in, f_out);
 
 endmodule

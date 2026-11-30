@@ -52,17 +52,13 @@ interface TableStorage_ifc#(numeric type qwidth);
     //unified table write interface (tables are never written at the same time)
     method Action write_table(TableType_t tt, Bit#(8) addr, Bit#(32) v);
 
-    //combinational server interfaces for framewriter
-    interface Server#(QuantTableIdx_t, UInt#(8)) quant_raw;
-    interface Server#(HuffBitsIdx_t,   UInt#(8)) huff_bits_server;
-    interface Server#(HuffValIdx_t,    UInt#(8)) huff_val_server;
-
-    //combinational server interfaces for huff encoder
-    interface Server#(HuffCodeDCIdx_t, HuffTableEntry_t) huff_code_dc_server;
-    interface Server#(HuffCodeACIdx_t, HuffTableEntry_t) huff_code_ac_server;
-
-    //combinational quant table interface (Int#(32) to not have width in interface type, gets optimized)
-    interface Server#(QuantTableIdx_t, Int#(32)) quant_scaled;
+    //combinational lookups, callers register the index
+    method UInt#(8)         quant_raw(QuantTableIdx_t idx);
+    method Int#(qwidth)     quant_scaled(QuantTableIdx_t idx);
+    method UInt#(8)         huff_bits(HuffBitsIdx_t idx);
+    method UInt#(8)         huff_val(HuffValIdx_t idx);
+    method HuffTableEntry_t code_dc(HuffCodeDCIdx_t idx);
+    method HuffTableEntry_t code_ac(HuffCodeACIdx_t idx);
 
 endinterface
 
@@ -82,27 +78,6 @@ module mkTableStorage#(NumProxy_t#(qwidth) qp, Bool transposed)(TableStorage_ifc
     //AAN-scaled tables for MCU datapath
     RegFile#(Bit#(6), Int#(qwidth)) i_quant_luma_scaled   <- mkRegFileFull;
     RegFile#(Bit#(6), Int#(qwidth)) i_quant_chroma_scaled <- mkRegFileFull;
-
-    Wire#(QuantTableIdx_t) w_qidx <- mkWire;
-
-    //wires for framewriter combinational server interfaces
-    Wire#(QuantTableIdx_t) w_fw_qraw  <- mkWire;
-    Wire#(HuffBitsIdx_t)   w_fw_hbits <- mkWire;
-    Wire#(HuffValIdx_t)    w_fw_hval  <- mkWire;
-
-    //wires for huff encoder combinational server interfaces
-    Wire#(HuffCodeDCIdx_t) w_he_dc <- mkWire;
-    Wire#(HuffCodeACIdx_t) w_he_ac <- mkWire;
-
-    function Int#(32) read_quant_scaled();
-        return signExtend(
-            (w_qidx.pt == Luma) ? i_quant_luma_scaled.sub(w_qidx.idx) : i_quant_chroma_scaled.sub(w_qidx.idx)
-        );
-    endfunction
-
-    function UInt#(8) read_quant_raw();
-        return (w_fw_qraw.pt == Luma) ? i_quant_luma_raw.sub(w_fw_qraw.idx) : i_quant_chroma_raw.sub(w_fw_qraw.idx);
-    endfunction
 
     //quantization table init-on-startup (runs after quant init completes)
     Reg#(Bool)    rg_init_done <- mkReg(False);
@@ -130,14 +105,6 @@ module mkTableStorage#(NumProxy_t#(qwidth) qp, Bool transposed)(TableStorage_ifc
     //AC tables: indexed by RRRRSSSS symbol, 0=Luma, 1=Chroma
     Vector#(2, RegFile#(Bit#(4), HuffTableEntry_t)) i_huff_code_dc <- replicateM(mkRegFileFull);
     Vector#(2, RegFile#(Bit#(8), HuffTableEntry_t)) i_huff_code_ac <- replicateM(mkRegFileFull);
-
-    function HuffTableEntry_t read_huff_code_dc();
-        return (w_he_dc.pt == Luma) ? i_huff_code_dc[0].sub(w_he_dc.idx) : i_huff_code_dc[1].sub(w_he_dc.idx);
-    endfunction
-
-    function HuffTableEntry_t read_huff_code_ac();
-        return (w_he_ac.pt == Luma) ? i_huff_code_ac[0].sub(w_he_ac.idx) : i_huff_code_ac[1].sub(w_he_ac.idx);
-    endfunction
 
     //Huffman table init-on-startup (runs after quant init completes)
     Reg#(Bool)     rg_huff_init_done <- mkReg(False);
@@ -278,15 +245,12 @@ module mkTableStorage#(NumProxy_t#(qwidth) qp, Bool transposed)(TableStorage_ifc
     method Bool codegen_busy    = rg_cg_active;
     method Bool ready           = tables_ready;
 
-    //to quantizer / Huffman encoder
-    interface quant_scaled          = toGPServer(asReg(w_qidx),  read_quant_scaled);
-    interface huff_code_dc_server   = toGPServer(asReg(w_he_dc), read_huff_code_dc);
-    interface huff_code_ac_server   = toGPServer(asReg(w_he_ac), read_huff_code_ac);
-
-    //to JPEGFileWriter
-    interface quant_raw         = toGPServer(asReg(w_fw_qraw),  read_quant_raw);
-    interface huff_bits_server  = toGPServer(asReg(w_fw_hbits), i_huff_bits[huff_table_idx(w_fw_hbits.htt)].sub(w_fw_hbits.idx));
-    interface huff_val_server   = toGPServer(asReg(w_fw_hval),  i_huff_val[huff_table_idx(w_fw_hval.htt)].sub(w_fw_hval.idx));
+    method quant_raw(idx)       = (idx.pt == Luma) ? i_quant_luma_raw.sub(idx.idx) : i_quant_chroma_raw.sub(idx.idx);
+    method quant_scaled(idx)    = (idx.pt == Luma) ? i_quant_luma_scaled.sub(idx.idx) : i_quant_chroma_scaled.sub(idx.idx);
+    method huff_bits(idx)       = i_huff_bits[huff_table_idx(idx.htt)].sub(idx.idx);
+    method huff_val(idx)        = i_huff_val[huff_table_idx(idx.htt)].sub(idx.idx);
+    method code_dc(idx)         = i_huff_code_dc[idx.pt == Luma ? 0 : 1].sub(idx.idx);
+    method code_ac(idx)         = i_huff_code_ac[idx.pt == Luma ? 0 : 1].sub(idx.idx);
 
 endmodule
 

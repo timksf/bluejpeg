@@ -1,6 +1,7 @@
 package JPEGFramewriter;
 
 import FIFO :: *;
+import FIFOF :: *;
 import Vector :: *;
 import GetPut :: *;
 import BuildVector :: *;
@@ -18,7 +19,8 @@ import ZigZag :: *;
 //tagged Valid byte  -  scan data byte (already byte-stuffed)
 //tagged Invalid     -  end-of-scan signal
 //
-//DQT and DHT table contents are read combinationally from TableStorage
+//the FSM issues one item per output byte, a literal byte or a table index
+//the index is registered in f_item before the table lookup, so a table read is a stage of its own
 
 typedef enum {
     IDLE,
@@ -26,6 +28,7 @@ typedef enum {
     DQT_HEAD,
     DQT_DATA,
     DHT_SUM,
+    DHT_SUMMED,
     DHT_HEAD,
     DHT_BITS,
     DHT_VAL,
@@ -35,6 +38,20 @@ typedef enum {
     EOI,
     DONE
 } State_t deriving(Bits, Eq, FShow);
+
+//source of an output byte, Sum adds a BITS entry to the table's symbol count instead
+typedef union tagged {
+    Bit#(8)         Literal;
+    QuantTableIdx_t Quant;
+    HuffBitsIdx_t   Bits;
+    HuffBitsIdx_t   Sum;
+    HuffValIdx_t    Val;
+} FrameSource_t deriving(Bits, Eq, FShow);
+
+typedef struct {
+    FrameSource_t source;
+    Bool          last;         //last byte of the file
+} FrameItem_t deriving(Bits, Eq, FShow);
 
 function HuffTableType_t dht_htt(Bit#(2) tbl);
     return case(tbl)
@@ -50,18 +67,20 @@ interface JPEGFramewriter_ifc;
     method Action start();
     method Bool done();
 
-    //combinational table read clients, connected to TableStorage
-    interface Client#(QuantTableIdx_t, UInt#(8)) quant_raw;
-    interface Client#(HuffBitsIdx_t,   UInt#(8)) huff_bits;
-    interface Client#(HuffValIdx_t,    UInt#(8)) huff_val;
-
     interface Put#(Maybe#(Bit#(8))) scan_data;
     interface Get#(Tuple2#(Bit#(8), Bool)) byte_out;
 endinterface
 
-module mkJPEGFramewriter#(Bool en_chroma)(JPEGFramewriter_ifc);
+//the function parameters read the tables
+module mkJPEGFramewriter#(
+        Bool en_chroma,
+        function UInt#(8) quant_raw(QuantTableIdx_t idx),
+        function UInt#(8) huff_bits(HuffBitsIdx_t idx),
+        function UInt#(8) huff_val(HuffValIdx_t idx)
+    )(JPEGFramewriter_ifc);
 
     FIFO#(Maybe#(Bit#(8)))        f_scan <- mkFIFO;
+    FIFOF#(FrameItem_t)           f_item <- mkFIFOF;
     FIFO#(Tuple2#(Bit#(8), Bool)) f_out  <- mkFIFO;
 
     Reg#(State_t) rg_state <- mkReg(IDLE);
@@ -80,25 +99,32 @@ module mkJPEGFramewriter#(Bool en_chroma)(JPEGFramewriter_ifc);
     //DHT table selector: 0=DC_Luma, 1=AC_Luma, 2=DC_Chroma, 3=AC_Chroma
     Reg#(Bit#(2)) rg_dht <- mkReg(0);
 
-    //pre-computed sum(BITS) for current DHT table
-    Reg#(UInt#(9)) rg_huffval_total <- mkReg(0);
-    Reg#(UInt#(9)) rg_huffval_last  <- mkRegU;
+    //sum(BITS) of the current DHT table
+    Reg#(UInt#(9)) rg_huffval_total <- mkRegU;
 
-    //combinational table read wires (client side)
-    Wire#(QuantTableIdx_t) w_qraw_req  <- mkWire;
-    Wire#(UInt#(8))        w_qraw_resp <- mkWire;
-
-    Wire#(HuffBitsIdx_t) w_hbits_req  <- mkWire;
-    Wire#(UInt#(8))      w_hbits_resp <- mkWire;
-
-    Wire#(HuffValIdx_t) w_hval_req  <- mkWire;
-    Wire#(UInt#(8))     w_hval_resp <- mkWire;
-
-    function Action enq_out(Bit#(8) b, Bool last);
+    function Action issue(FrameSource_t source);
         action
-            f_out.enq(tuple2(b, last));
+            f_item.enq(FrameItem_t {
+                source: source,
+                last:   False
+            });
         endaction
     endfunction
+
+    function Action issue_byte(Bit#(8) b) = issue(tagged Literal b);
+
+    rule r_lookup;
+        let item = f_item.first;
+        f_item.deq;
+
+        case(item.source) matches
+            tagged Literal .b:   f_out.enq(tuple2(b, item.last));
+            tagged Quant   .idx: f_out.enq(tuple2(pack(quant_raw(idx)), item.last));
+            tagged Bits    .idx: f_out.enq(tuple2(pack(huff_bits(idx)), item.last));
+            tagged Val     .idx: f_out.enq(tuple2(pack(huff_val(idx)), item.last));
+            tagged Sum     .idx: rg_huffval_total <= (idx.idx == 0 ? 0 : rg_huffval_total) + extend(huff_bits(idx));
+        endcase
+    endrule
 
     //constant header byte lookups
 
@@ -219,7 +245,7 @@ module mkJPEGFramewriter#(Bool en_chroma)(JPEGFramewriter_ifc);
 
     //emit SOI + APP0 (20 bytes)
     rule r_static_header (rg_state == STATIC_HEADER);
-        enq_out(jfif_hdr(rg_cnt), False);
+        issue_byte(jfif_hdr(rg_cnt));
         if(rg_cnt == 19) begin
             rg_cnt   <= 0;
             rg_dqt   <= 0;
@@ -230,7 +256,7 @@ module mkJPEGFramewriter#(Bool en_chroma)(JPEGFramewriter_ifc);
 
     //emit DQT marker header (5 bytes)
     rule r_dqt_head (rg_state == DQT_HEAD);
-        enq_out(dqt_head_byte(rg_cnt, rg_dqt), False);
+        issue_byte(dqt_head_byte(rg_cnt, rg_dqt));
         if(rg_cnt == 4) begin
             rg_cnt   <= 0;
             rg_state <= DQT_DATA;
@@ -241,16 +267,13 @@ module mkJPEGFramewriter#(Bool en_chroma)(JPEGFramewriter_ifc);
     //JPEG spec (ITU-T T.81, B.2.4.1) requires DQT values in zigzag scan order
     let dqt_zigzag = zigzag_indices(False);
 
-    //drive quant_raw address wire during DQT_DATA (zigzag-reordered)
-    rule r_dqt_addr (rg_state == DQT_DATA);
-        PixType_t pt       = (rg_dqt == 0) ? Luma : Chroma;
-        Bit#(6)   scan_idx = truncate(pack(rg_cnt));
-        w_qraw_req <= QuantTableIdx_t { pt: pt, idx: fromInteger(dqt_zigzag[scan_idx]) };
-    endrule
-
-    //emit 64 quantization table values
+    //64 quantization table values
     rule r_dqt_data (rg_state == DQT_DATA);
-        enq_out(pack(w_qraw_resp), False);
+        Bit#(6) scan_idx = truncate(pack(rg_cnt));
+        issue(tagged Quant QuantTableIdx_t {
+            pt:  (rg_dqt == 0) ? Luma : Chroma,
+            idx: fromInteger(dqt_zigzag[scan_idx])
+        });
         if(rg_cnt == 63) begin
             rg_cnt <= 0;
             if(en_chroma && rg_dqt == 0) begin
@@ -262,28 +285,28 @@ module mkJPEGFramewriter#(Bool en_chroma)(JPEGFramewriter_ifc);
             rg_cnt <= rg_cnt + 1;
     endrule
 
-    //drive huff_bits address wire during DHT_SUM and DHT_BITS
-    rule r_hbits_addr (rg_state == DHT_SUM || rg_state == DHT_BITS);
-        w_hbits_req <= HuffBitsIdx_t { htt: dht_htt(rg_dht), idx: truncate(pack(rg_cnt)) };
+    HuffBitsIdx_t bits_idx = HuffBitsIdx_t {
+        htt: dht_htt(rg_dht),
+        idx: truncate(pack(rg_cnt))
+    };
+
+    //sum(BITS[0..15]) goes into the DHT header
+    rule r_dht_sum (rg_state == DHT_SUM);
+        issue(tagged Sum bits_idx);
+        if(rg_cnt == 15) begin
+            rg_cnt   <= 0;
+            rg_state <= DHT_SUMMED;
+        end else
+            rg_cnt <= rg_cnt + 1;
     endrule
 
-    //pre-compute sum(BITS[0..15]) for current DHT table
-    //17 cycles: cycles 0..15 accumulate, cycle 16 transitions (register holds final sum)
-    rule r_dht_sum (rg_state == DHT_SUM);
-        if(rg_cnt <= 15) begin
-            rg_huffval_total <= rg_huffval_total + extend(w_hbits_resp);
-            rg_cnt <= rg_cnt + 1;
-        end else begin
-            rg_huffval_last <= rg_huffval_total - 1;
-            rg_cnt          <= 0;
-            rg_state        <= DHT_HEAD;
-        end
+    rule r_dht_summed (rg_state == DHT_SUMMED && !f_item.notEmpty);
+        rg_state <= DHT_HEAD;
     endrule
 
     //emit DHT marker: FF C4 Lh_hi Lh_lo Tc_Th  (5 bytes)
     rule r_dht_head (rg_state == DHT_HEAD);
-        Bit#(8) b = dht_head_byte(rg_cnt, rg_dht);
-        enq_out(b, False);
+        issue_byte(dht_head_byte(rg_cnt, rg_dht));
         if(rg_cnt == 4) begin
             rg_cnt   <= 0;
             rg_state <= DHT_BITS;
@@ -291,63 +314,55 @@ module mkJPEGFramewriter#(Bool en_chroma)(JPEGFramewriter_ifc);
             rg_cnt <= rg_cnt + 1;
     endrule
 
-    //emit 16 BITS bytes
-    rule r_dht_bits (rg_state == DHT_BITS);
-        enq_out(pack(w_hbits_resp), False);
-        if(rg_cnt == 15) begin
+    function Action end_dht();
+        action
             rg_cnt <= 0;
-            if(rg_huffval_total == 0) begin
-                //no HUFFVAL entries - advance to next table or to SOF0
-                if(last_dht_table(rg_dht)) begin
-                    rg_huffval_total <= 0;
-                    rg_state         <= SOF0;
-                end
-                else begin
-                    rg_dht   <= rg_dht + 1;
-                    rg_state <= DHT_SUM;
-                end
-            end else
-                rg_state <= DHT_VAL;
-        end else
-            rg_cnt <= rg_cnt + 1;
-    endrule
-
-    //drive huff_val address wire during DHT_VAL
-    rule r_hval_addr (rg_state == DHT_VAL);
-        w_hval_req <= HuffValIdx_t { htt: dht_htt(rg_dht), idx: truncate(pack(rg_cnt)) };
-    endrule
-
-    //emit HUFFVAL bytes
-    rule r_dht_val (rg_state == DHT_VAL);
-        enq_out(pack(w_hval_resp), False);
-        if(rg_cnt == rg_huffval_last) begin
-            rg_cnt           <= 0;
-            rg_huffval_total <= 0;
             if(last_dht_table(rg_dht))
                 rg_state <= SOF0;
             else begin
                 rg_dht   <= rg_dht + 1;
                 rg_state <= DHT_SUM;
             end
+        endaction
+    endfunction
+
+    //emit 16 BITS bytes
+    rule r_dht_bits (rg_state == DHT_BITS);
+        issue(tagged Bits bits_idx);
+        if(rg_cnt == 15) begin
+            if(rg_huffval_total == 0) end_dht;
+            else begin
+                rg_cnt   <= 0;
+                rg_state <= DHT_VAL;
+            end
         end else
             rg_cnt <= rg_cnt + 1;
     endrule
 
+    //emit HUFFVAL bytes
+    rule r_dht_val (rg_state == DHT_VAL);
+        issue(tagged Val HuffValIdx_t {
+            htt: dht_htt(rg_dht),
+            idx: truncate(pack(rg_cnt))
+        });
+        if(rg_cnt + 1 == rg_huffval_total) end_dht;
+        else                               rg_cnt <= rg_cnt + 1;
+    endrule
+
     //emit SOF0 frame header (19 bytes)
     rule r_sof0 (rg_state == SOF0);
-        enq_out(sof0_byte(rg_cnt), False);
+        issue_byte(sof0_byte(rg_cnt));
         if(rg_cnt == (en_chroma ? 18 : 12)) begin
-            rg_cnt           <= 0;
-            rg_dht           <= 0;
-            rg_huffval_total <= 0;
-            rg_state         <= SCAN_HEAD;
+            rg_cnt   <= 0;
+            rg_dht   <= 0;
+            rg_state <= SCAN_HEAD;
         end else
             rg_cnt <= rg_cnt + 1;
     endrule
 
     //emit SOS header (14 bytes)
     rule r_scan_header (rg_state == SCAN_HEAD);
-        enq_out(sos_byte(rg_cnt), False);
+        issue_byte(sos_byte(rg_cnt));
         if(rg_cnt == (en_chroma ? 13 : 9)) begin
             rg_cnt   <= 0;
             rg_state <= SCAN;
@@ -359,7 +374,7 @@ module mkJPEGFramewriter#(Bool en_chroma)(JPEGFramewriter_ifc);
     rule r_scan (rg_state == SCAN);
         let mb = f_scan.first; f_scan.deq;
         case(mb) matches
-            tagged Valid .b: enq_out(b, False);
+            tagged Valid .b: issue_byte(b);
             tagged Invalid: begin
                 rg_state <= EOI;
                 rg_cnt   <= 0;
@@ -369,7 +384,10 @@ module mkJPEGFramewriter#(Bool en_chroma)(JPEGFramewriter_ifc);
 
     //emit EOI marker (FF D9)
     rule r_eoi (rg_state == EOI);
-        enq_out((rg_cnt == 0) ? 'hFF : 'hD9, rg_cnt == 1);
+        f_item.enq(FrameItem_t {
+            source: tagged Literal (rg_cnt == 0 ? 'hFF : 'hD9),
+            last:   rg_cnt == 1
+        });
         if(rg_cnt == 1) begin
             rg_state <= DONE;
             rg_cnt   <= 0;
@@ -389,11 +407,7 @@ module mkJPEGFramewriter#(Bool en_chroma)(JPEGFramewriter_ifc);
         rg_cnt   <= 0;
     endmethod
 
-    method Bool done() = (rg_state == DONE);
-
-    interface quant_raw = toGPClient(asReg(w_qraw_req), asReg(w_qraw_resp));
-    interface huff_bits = toGPClient(asReg(w_hbits_req), asReg(w_hbits_resp));
-    interface huff_val  = toGPClient(asReg(w_hval_req), asReg(w_hval_resp));
+    method Bool done() = rg_state == DONE && !f_item.notEmpty;
 
     interface scan_data = toPut(f_scan);
     interface byte_out  = toGet(f_out);

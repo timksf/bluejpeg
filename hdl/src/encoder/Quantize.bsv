@@ -58,7 +58,6 @@ endfunction
 interface Quant_ifc#(numeric type bits);
     method Action rewind();
     interface Put#(PixType_t) du_mode;
-    interface Client#(QuantTableIdx_t, Int#(32)) qtable;
     interface Server#(Int#(bits), Int#(bits)) data;
 endinterface
 
@@ -118,28 +117,13 @@ module mkQuantize#(NumProxy_t#(bits_frac) f_scale, Bool buffer_in, Bool aan_scal
     interface du_mode = toPut(f_mode);
     interface data    = toGPServer(f_i, f_o);
 
-    //compile-time tables, so this client never issues a table request
-    interface Client qtable;
-        interface Get request;
-            method ActionValue#(QuantTableIdx_t) get() if(False);
-                return ?;
-            endmethod
-        endinterface
-        interface Put response;
-            method Action put(Int#(32) v);
-            endmethod
-        endinterface
-    endinterface
-
 endmodule
 
-//runtime table variant
-//should have combinational table connection
-module mkQuantize_RT#(NumProxy_t#(bits_frac) f_scale, Bool buffer_in)(Quant_ifc#(bits))
+//runtime table variant, quant_scaled reads the scaled table
+module mkQuantize_RT#(function Int#(bits_frac) quant_scaled(QuantTableIdx_t idx), Bool buffer_in)(Quant_ifc#(bits))
     provisos(
         Add#(bits_frac, 2, coeff_bits),
-        Add#(bits, coeff_bits, bits_mul),
-        Add#(a__, bits_frac, 32)         //bits_frac <= 32
+        Add#(bits, coeff_bits, bits_mul)
     );
 
     FIFO#(Int#(bits))  f_i;
@@ -155,10 +139,9 @@ module mkQuantize_RT#(NumProxy_t#(bits_frac) f_scale, Bool buffer_in)(Quant_ifc#
     FIFO#(PixType_t) f_mode   <- mkSizedFIFO(8);
 
     Reg#(QuantTableIdx_t) rg_tableidx <- mkRegU;
-    Wire#(Int#(32))       w_mult      <- mkDWire(?);
-    PulseWire            pw_rewind   <- mkPulseWire;
-    PulseWire            pw_input    <- mkPulseWire;
-    Bool                 advance      = f_o.notFull && !pw_rewind;
+    PulseWire             pw_rewind   <- mkPulseWire;
+    PulseWire             pw_input    <- mkPulseWire;
+    Bool                  advance      = f_o.notFull && !pw_rewind;
 
     //rigid stages isolate table lookup, operand magnitudes, multiplication and signed rounding
     Reg#(Int#(bits))        rg_value        <- mkRegU;
@@ -192,7 +175,7 @@ module mkQuantize_RT#(NumProxy_t#(bits_frac) f_scale, Bool buffer_in)(Quant_ifc#
 
     (* fire_when_enabled, no_implicit_conditions *)
     rule r_magnitudes (advance);
-        Int#(bits_frac) mult = truncate(w_mult);
+        let mult = quant_scaled(rg_tableidx);
         UInt#(bits_frac) magnitude_mult = unpack(pack(abs(mult)));
         rg_magnitude  <= unpack(pack(abs(rg_value)));
         rg_multiplier <= zeroExtend(magnitude_mult);
@@ -227,7 +210,6 @@ module mkQuantize_RT#(NumProxy_t#(bits_frac) f_scale, Bool buffer_in)(Quant_ifc#
     method rewind = pw_rewind.send;
 
     interface du_mode   = toPut(f_mode);
-    interface qtable    = toGPClient(rg_tableidx, asReg(w_mult));
     interface data      = toGPServer(f_i, f_o);
 
 endmodule

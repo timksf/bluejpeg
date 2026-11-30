@@ -72,7 +72,7 @@ Tables can be rewritten between frames. After changing a Huffman table, regenera
 ## Resources
 
 `mkBlueJPEGTop_1920_12` out of context on an `xc7a200tfbg484-2` (Vivado 2025.2), main clock 200 MHz, DCT clock
-25 MHz, uses 5,550 LUTs (906 as memory), 4,323 flip-flops, 25 BRAM tiles and 11 DSP48E1. The tiler line buffer
+25 MHz, uses 5,595 LUTs (908 as memory), 4,345 flip-flops, 25 BRAM tiles and 11 DSP48E1. The tiler line buffer
 takes 24 of the BRAM tiles. Cycle counts are in [`docs/throughput-cycles.md`](docs/throughput-cycles.md).
 
 ## Limitations

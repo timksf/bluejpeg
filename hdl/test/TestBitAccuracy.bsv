@@ -60,8 +60,8 @@ module [Module] mkTestBitAccuracy(TestHandler_ifc);
         shallow_dct      : False
     };
 
-    DUProcLegacy_ifc#(PixelWidth, DCTWidth) dut      <- mkDUProc(dut_cfg, clocked_by fast_clock, reset_by fast_reset);
     TableStorage_ifc#(12)                   i_tables <- mkTableStorage(quant_scale, True, clocked_by fast_clock, reset_by fast_reset);
+    DUProcLegacy_ifc#(PixelWidth, DCTWidth) dut      <- mkDUProc(dut_cfg, i_tables.quant_scaled, clocked_by fast_clock, reset_by fast_reset);
 
     //synchronization
     SyncPulseIfc      i_start        <- mkSyncPulseFromCC(fast_clock);
@@ -80,8 +80,6 @@ module [Module] mkTestBitAccuracy(TestHandler_ifc);
     Reg#(Vector#(64, Int#(DCTWidth)))    rg_mcu_out    <- mkRegU(clocked_by fast_clock, reset_by fast_reset);
     Reg#(Bit#(1024))                     rg_input_flat <- mkRegU(clocked_by fast_clock, reset_by fast_reset);
     Reg#(Bool)                           rg_is_luma    <- mkReg(True, clocked_by fast_clock, reset_by fast_reset);
-
-    mkConnection(dut.qtable, i_tables.quant_scaled);
 
     //run one block through HW + reference and compare
     function Stmt test_one_block(Bool is_luma);

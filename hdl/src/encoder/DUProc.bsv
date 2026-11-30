@@ -20,14 +20,12 @@ import DUDebug :: *;
 interface DUProc_ifc#(numeric type pixel_bits);
     interface Put#(PixType_t) du_mode;
 
-    interface Client#(QuantTableIdx_t, Int#(32)) qtable;
     interface Server#(UInt#(pixel_bits), Int#(TAdd#(pixel_bits, 7))) data;
 endinterface
 
 interface DUProcLegacy_ifc#(numeric type pixel_bits, numeric type dct_bits);
     interface Put#(PixType_t) du_mode;
 
-    interface Client#(QuantTableIdx_t, Int#(32)) qtable;
     interface Server#(UInt#(pixel_bits), Int#(dct_bits)) data;
 endinterface
 
@@ -49,7 +47,8 @@ function Int#(bits) center_pixel(UInt#(bits) pixel);
     return unpack(pack(pixel - center));
 endfunction
 
-module mkDUProc#(DUProcCfg_t#(dct_scale, q_scale) cfg)(DUProcLegacy_ifc#(pixel_bits, dct_bits))
+//quant_scaled reads the scaled quantization table
+module mkDUProc#(DUProcCfg_t#(dct_scale, q_scale) cfg, function Int#(q_scale) quant_scaled(QuantTableIdx_t idx))(DUProcLegacy_ifc#(pixel_bits, dct_bits))
     provisos(
         Add#(a__, q_scale, 32),
         Add#(pixel_bits, b__, dct_bits)
@@ -83,7 +82,7 @@ module mkDUProc#(DUProcCfg_t#(dct_scale, q_scale) cfg)(DUProcLegacy_ifc#(pixel_b
 
     //processing submodules
     DCT2DOpt_ifc#(dct_bits) i_dct   <- mkDCT2D_Opt(cfg._dct_scale, False, !cfg.scale_in_dct, cfg.transpose_in_dct, cfg.dct_safe_arith, clocked_by cfg.slow_clock, reset_by cfg.slow_reset);
-    Quant_ifc#(dct_bits)    i_quant <- mkQuantize_RT(cfg._q_scale, False);
+    Quant_ifc#(dct_bits)    i_quant <- mkQuantize_RT(quant_scaled, False);
     Zigzag_ifc#(dct_bits)   i_zz    <- mkZigZag_Opt(False, !cfg.transpose_in_dct);
 
     if(cfg.buffer_in)
@@ -133,7 +132,6 @@ module mkDUProc#(DUProcCfg_t#(dct_scale, q_scale) cfg)(DUProcLegacy_ifc#(pixel_b
     Get#(Int#(dct_bits)) ifc_out = cfg.debug ? i_du_dbg_3.pix_o : i_zz.data.response;
 
     interface du_mode = i_quant.du_mode;
-    interface qtable = i_quant.qtable;
 
     interface Server data;
         interface request   = toPut(f_i);
@@ -143,7 +141,8 @@ module mkDUProc#(DUProcCfg_t#(dct_scale, q_scale) cfg)(DUProcLegacy_ifc#(pixel_b
 endmodule
 
 
-module mkDUProc_Opt#(DUProcCfg_t#(dct_scale, q_scale) cfg)(DUProc_ifc#(pixel_bits))
+//quant_scaled reads the scaled quantization table
+module mkDUProc_Opt#(DUProcCfg_t#(dct_scale, q_scale) cfg, function Int#(q_scale) quant_scaled(QuantTableIdx_t idx))(DUProc_ifc#(pixel_bits))
     provisos(
         Add#(a__, q_scale, 32)
     );
@@ -176,7 +175,7 @@ module mkDUProc_Opt#(DUProcCfg_t#(dct_scale, q_scale) cfg)(DUProc_ifc#(pixel_bit
 
     //processing submodules
     DCT2DOptRigid_ifc#(pixel_bits)    i_dct   <- mkDCT2D_Opt_rigid(cfg._dct_scale, False, !cfg.scale_in_dct, cfg.transpose_in_dct, cfg.dct_safe_arith, cfg.shallow_dct, clocked_by cfg.slow_clock, reset_by cfg.slow_reset);
-    Quant_ifc#(TAdd#(pixel_bits, 7))  i_quant <- mkQuantize_RT(cfg._q_scale, False);
+    Quant_ifc#(TAdd#(pixel_bits, 7))  i_quant <- mkQuantize_RT(quant_scaled, False);
     Zigzag_ifc#(TAdd#(pixel_bits, 7)) i_zz    <- mkZigZag_Opt(False, !cfg.transpose_in_dct);
 
     if(cfg.buffer_in)
@@ -226,7 +225,6 @@ module mkDUProc_Opt#(DUProcCfg_t#(dct_scale, q_scale) cfg)(DUProc_ifc#(pixel_bit
     Get#(Int#(TAdd#(pixel_bits, 7))) ifc_out = cfg.debug ? i_du_dbg_3.pix_o : i_zz.data.response;
 
     interface du_mode = i_quant.du_mode;
-    interface qtable = i_quant.qtable;
 
     interface Server data;
         interface request   = toPut(f_i);
